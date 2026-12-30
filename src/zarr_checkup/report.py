@@ -51,8 +51,15 @@ class Report:
         return any(f.level == "check" for f in every)
 
 
+def count(n: int, things: str, verb: str = "") -> str:
+    """count(2, "chunks", "are") -> "2 chunks are"; count(1, "chunks", "are") -> "1 chunk is" """
+    if n == 1:
+        things, verb = things.removesuffix("s"), {"are": "is", "have": "has", "lie": "lies"}.get(verb, verb)
+    return f"{n} {things} {verb}".rstrip()
+
+
 def to_text(report: Report, verbose: bool = False) -> str:
-    lines = [report.store, f"{len(report.arrays)} arrays, {report.objects} objects, {report.seconds} s", ""]
+    lines = [report.store, f"{count(len(report.arrays), 'arrays')}, {count(report.objects, 'objects')}, {report.seconds} s", ""]
     lines += [f"  {f.level.upper():5} {f.message}" for f in report.findings]
     clean, same = 0, {}
     for a in report.arrays:
@@ -66,7 +73,7 @@ def to_text(report: Report, verbose: bool = False) -> str:
     for (head, body), names in same.items():
         lines += [f"{', '.join(names)}  {head}", *body]
     if clean:
-        lines.append(f"{clean} arrays: nothing unusual")
+        lines.append(f"{count(clean, 'arrays')}: nothing unusual")
     if any(a.sharded for a in report.arrays):
         lines.append("Sharded arrays: only whole shards were checked, not the chunks inside them.")
     lines += ["", "Worth a look (CHECK), a person has to decide." if report.needs_look else "Nothing to look at."]

@@ -9,6 +9,7 @@ import zarr
 from zarr_checkup import checkup
 from zarr_checkup.cli import main
 from zarr_checkup.metadata import item_size, main_axis, parse_meta
+from zarr_checkup.report import count
 from zarr_checkup.rules import LAYER, MIN_RAW, ranges
 from zarr_checkup.sample import classify, fill_values
 from zarr_checkup.store import _cuts, _list_part
@@ -650,3 +651,10 @@ def test_layer_names():
         assert LAYER.search(dim), dim
     for dim in ("time", "lat", "longitude", "x", "y", "ncells", "nlat", "i", "j", "station", "density", "dim0"):
         assert not LAYER.search(dim), dim
+
+
+def test_one_thing_is_not_plural():
+    assert count(1, "arrays") == "1 array"
+    assert count(0, "arrays") == "0 arrays"
+    assert count(1, "shards", "are") == "1 shard is"
+    assert count(2, "chunks", "lie") == "2 chunks lie"

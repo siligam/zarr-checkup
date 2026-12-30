@@ -12,7 +12,7 @@ from functools import cached_property
 import numpy as np
 
 from .metadata import Meta, main_axis, parse_keys
-from .report import ArrayReport
+from .report import ArrayReport, count
 from .timeaxis import beside, dip_at, month_edges, seasonal, yearly_dips, years
 
 MIN_COMPARE = 10  # chunks needed at one position before sizes are compared
@@ -131,7 +131,7 @@ def check_array(name: str, meta: Meta, sizes: dict[str, int], small: float = 0.5
     rep = ArrayReport(name or "/", list(meta.shape), list(meta.chunks), expected, len(idx), meta.sharded)
     what = "shards" if meta.sharded else "chunks"
     if outside:
-        rep.add("check", "outside", f"{outside} {what} lie outside the shape (left over from a resize?)")
+        rep.add("check", "outside", f"{count(outside, what, 'lie')} outside the shape (left over from a resize?)")
     if not expected:
         return rep
     if not len(idx):
@@ -140,7 +140,7 @@ def check_array(name: str, meta: Meta, sizes: dict[str, int], small: float = 0.5
                 "everything reads as the fill value")  # fmt: skip
         return rep
     if (n := int((size == 0).sum())) > 0:
-        rep.add("check", "zero-bytes", f"{n} {what} have a size of 0 bytes")
+        rep.add("check", "zero-bytes", f"{count(n, what, 'have')} a size of 0 bytes")
     if not grid:
         return rep
 
@@ -258,20 +258,20 @@ def check_nearly_empty(rep: ArrayReport, layout: Layout, c: Sizes, compared: Com
     """Chunks much smaller than the usual size at their place."""
     what, low, flat = layout.what, compared.low, compared.flat
     if not layout.in_space and (hit := compared.long_gap[c.group] & flat).any():
-        rep.add("check", "long-gap", f"{int(hit.sum())} {what} in one long stretch are nearly empty, the others at "
+        rep.add("check", "long-gap", f"{count(int(hit.sum()), what)} in one long stretch {'is' if hit.sum() == 1 else 'are'} nearly empty, the others at "
                 f"their position are not: {layout.where(c.step[hit])}", c.at[hit])  # fmt: skip
     every_year = np.zeros(len(c.size), dtype=bool)
     if (low & flat).any() and layout.year is not None:
         every_year = flat & seasonal(low, c.group, c.step, layout.year, layout.chunk, c.places, layout.steps)
     if (hit := low & flat & ~every_year).any():
-        rep.add("note" if layout.in_space else "check", "small", f"{int(hit.sum())} {what} are nearly empty compared "
+        rep.add("note" if layout.in_space else "check", "small", f"{count(int(hit.sum()), what, 'are')} nearly empty compared "
                 f"with others at their position, probably one repeated value: {layout.where(c.step[hit])}",
                 c.at[hit])  # fmt: skip
     if every_year.any():
-        rep.add("note", "seasonal", f"{int(every_year.sum())} {what} are nearly empty, but so are those of the same "
+        rep.add("note", "seasonal", f"{count(int(every_year.sum()), what, 'are')} nearly empty, but so are those of the same "
                 "season in other years (snow, sea ice, dry season)", c.at[every_year])  # fmt: skip
     if (hit := low & ~flat).any():
-        rep.add("note", "smaller", f"{int(hit.sum())} {what} are smaller than {100 * small:.0f} % of the usual size at "
+        rep.add("note", "smaller", f"{count(int(hit.sum()), what, 'are')} smaller than {100 * small:.0f} % of the usual size at "
                 f"their position (season, or partly empty): {layout.where(c.step[hit])}", c.at[hit])  # fmt: skip
 
 
@@ -300,6 +300,6 @@ def check_neighbours(rep: ArrayReport, layout: Layout, c: Sizes, compared: Compa
     if len(dip) and layout.year is not None:
         dip = dip[~yearly_dips(change, dip, layout.year, layout.chunk)]
     if len(dip):
-        rep.add("note", "dip", f"{len(dip)} steps are smaller than the steps before and after, by up to "
+        rep.add("note", "dip", f"{count(len(dip), 'steps', 'are')} smaller than the steps before and after, by up to "
                 f"{100 * -math.expm1(change[dip].min()):.0f} % (partly empty, or packed differently): "
                 f"{layout.where(dip)}", c.at[np.isin(c.step, dip)])  # fmt: skip

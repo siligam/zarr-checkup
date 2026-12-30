@@ -608,3 +608,15 @@ def test_consolidated_array_below_folders_without_metadata(tmp_path):
         (p / "a" / "b" / "c" / f).unlink(missing_ok=True)
     r = checkup(str(p))
     assert {a.name for a in r.arrays} == {"a/b/c/tas", "a/b/c/time"} and not r.findings
+
+
+@pytest.mark.parametrize("args", [["--sample", "-1"], ["--small", "5"], ["--small", "0"]])
+def test_bad_arguments(tmp_path, capsys, args):
+    assert main([str(write(tmp_path / "s")), *args]) == 2
+    assert "must" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("args", [["gs://bucket/x", "--region", "eu"], ["https://foo.amazonaws.com/x"]])
+def test_address_that_cannot_be_opened(capsys, args):
+    assert main(args) == 2
+    assert "can't open" in capsys.readouterr().err

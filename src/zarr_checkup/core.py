@@ -14,19 +14,30 @@ from .sample import read_samples
 from .store import coordinates, find_arrays, open_store
 
 
+def first_line(e: Exception) -> str:
+    return (str(e).strip() or type(e).__name__).splitlines()[0][:300]
+
+
 def checkup(target: str, *, arrays: list[str] | None = None, small: float = 0.5, workers: int = 16,
             sample: int = 0, **store_args) -> Report:  # fmt: skip
     """Check the store at `target` (folder, s3://, gs:// or https:// address of an S3/GCS bucket).
 
     With `sample`, up to that many chunks of each finding about sizes are read to see what they hold.
     """
+    if not 0 < small <= 1:
+        raise CheckupError(f"small must be above 0 and at most 1, not {small}")
+    if sample < 0:
+        raise CheckupError(f"sample must not be negative, but is {sample}")
     begin = time.monotonic()
-    store = open_store(target, **store_args)
+    try:
+        store = open_store(target, **store_args)
+    except (obstore.exceptions.BaseError, ValueError) as e:
+        raise CheckupError(f"can't open {target}: {first_line(e)}") from e
     with ThreadPoolExecutor(workers) as pool:
         try:
             found, root_files, damaged, gone = find_arrays(store, pool, set(arrays) if arrays else None)
         except (obstore.exceptions.BaseError, OSError) as e:
-            raise CheckupError(f"can't list {target}: {str(e).splitlines()[0][:300]}") from e
+            raise CheckupError(f"can't list {target}: {first_line(e)}") from e
     if arrays and (unknown := set(arrays) - set(found) - set(damaged) - gone):
         raise CheckupError(f"no such array: {', '.join(sorted(unknown))}")
     if not found and not root_files & META:

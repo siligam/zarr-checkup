@@ -709,3 +709,13 @@ def test_gaps():
     assert gaps(np.array([[1, 0], [0, 1]]), [2, 3]) == [[0, 0], [2, 2], [4, 5]]
     assert gaps(np.zeros((0, 2), dtype=int), [2, 3]) == [[0, 5]]
     assert gaps(np.zeros((0, 0), dtype=int), []) == [[0, 0]] and gaps(np.zeros((1, 0), dtype=int), []) == []
+
+
+def test_a_crash_has_its_own_exit_code(tmp_path, capsys, monkeypatch):
+    def crash(*args, **kw):
+        raise ZeroDivisionError("planted")
+
+    monkeypatch.setattr("zarr_checkup.cli.checkup", crash)
+    assert main([str(tmp_path)]) == 3
+    out = capsys.readouterr()
+    assert not out.out and "planted" in out.err and "unexpected error" in out.err

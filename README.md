@@ -54,7 +54,7 @@ that allow listing. `zarr-checkup --help` shows all options.
 - `--array NAME` checks only this array; it can be repeated.
 - `--json` writes the report as JSON.
 
-Exit code: 0 nothing to look at, 1 something to look at, 2 could not check.
+Exit code: 0 nothing to look at, 1 something to look at, 2 could not check, 3 error in `zarr-checkup` itself.
 
 From Python:
 

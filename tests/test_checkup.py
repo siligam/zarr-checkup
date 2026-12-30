@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 import zarr
 
-from zarr_checkup import checkup, main, ranges
+from zarr_checkup import checkup, classify, main, ranges
 
 NT, CT = 200, 10  # 20 chunks in time
 
@@ -182,3 +182,94 @@ def test_scalar_without_chunk_is_a_note(tmp_path):
 def test_ranges():
     assert ranges([7, 1, 2, 3]) == [(1, 3), (7, 7)]
     assert ranges([]) == []
+
+
+@both
+@pytest.mark.parametrize("value, text", [(np.nan, "all NaN"), (0, "all zero"), (5, "all one value (5.0)")])
+def test_sample_says_what_constant_chunks_hold(tmp_path, fmt, value, text):
+    p = write(tmp_path / "s", fmt, data=np.full((NT, 40, 40), value, "f4"))
+    f = found(checkup(str(p), sample=3))["constant"]
+    assert f.sample == f"read 3 of these chunks: {text}"
+    assert f.level == "check"
+
+
+def test_sample_reads_the_flagged_chunk(tmp_path):
+    data = np.random.default_rng(0).normal(280, 10, (NT, 40, 40)).astype("f4")
+    data[50:60] = np.nan
+    f = found(checkup(str(write(tmp_path / "s", data=data)), sample=5))["small"]
+    assert f.examples == [[5, 0, 0]]
+    assert f.sample == "read 1 of these chunks: all NaN"
+
+
+def test_sample_with_real_values_becomes_a_note(tmp_path):
+    # A smooth ramp compresses to almost nothing, but the values are real.
+    data = np.random.default_rng(0).normal(280, 10, (NT, 40, 40)).astype("f4")
+    data[50:60] = np.arange(10, dtype="f4").repeat(1600).reshape(10, 40, 40)
+    p = write(tmp_path / "s", data=data)
+    assert found(checkup(str(p)))["small"].level == "check"
+    f = found(checkup(str(p), sample=5))["small"]
+    assert (f.level, f.sample) == ("note", "read 1 of these chunks: varied values")
+
+
+def test_sample_of_an_unreadable_chunk(tmp_path):
+    p = write(tmp_path / "s", data=np.full((NT, 40, 40), np.nan, "f4"))
+    for i in range(20):
+        c = chunk(p, 2, i)
+        c.write_bytes(b"x" * c.stat().st_size)
+    f = found(checkup(str(p), sample=2))["constant"]
+    assert f.level == "check"
+    assert f.sample.startswith("reading failed")
+
+
+def test_sample_of_shards(tmp_path):
+    data = np.random.default_rng(0).normal(280, 10, (NT, 40, 40)).astype("f4")
+    data[50:60] = np.nan
+    p = write(tmp_path / "s", 3, data=data, chunks=(5, 40, 40), shards=(CT, 40, 40))
+    assert found(checkup(str(p), sample=1))["small"].sample == "read 1 of these shards: all NaN"
+
+
+def test_sample_of_large_shards_reads_an_inner_chunk(tmp_path, monkeypatch):
+    monkeypatch.setattr("zarr_checkup.MAX_READ", 5 * 1600 * 4)
+    data = np.random.default_rng(0).normal(280, 10, (NT, 40, 40)).astype("f4")
+    data[50:60] = np.nan
+    p = write(tmp_path / "s", 3, data=data, chunks=(5, 40, 40), shards=(CT, 40, 40))
+    assert "(one inner chunk of each): all NaN" in found(checkup(str(p), sample=1))["small"].sample
+
+
+def test_classify():
+    assert classify(np.array([1e20, 1e20]), [1e20]) == "all fill value 1e+20"
+    assert classify(np.array([np.nan, 0, 0]), []) == "only NaN and zero"
+    assert classify(np.array([1, 2]), [-9999]) == "varied values"
+    assert classify(np.zeros(3, "i2"), [0]) == "all zero"
+
+
+YEARS = 8 * 365
+
+
+def snow():
+    """Eight years of daily data that are zero every summer."""
+    data = np.random.default_rng(0).normal(280, 10, (YEARS, 40, 40)).astype("f4")
+    data[(np.arange(YEARS) % 365 > 150) & (np.arange(YEARS) % 365 < 260)] = 0
+    return data
+
+
+def test_empty_every_summer_is_a_note(tmp_path):
+    r = checkup(str(write(tmp_path / "s", nt=YEARS, data=snow())))
+    assert found(r)["seasonal"].level == "note"
+    assert not r.needs_look
+
+
+def test_gap_in_winter_is_still_found(tmp_path):
+    data = snow()
+    data[1100:1140] = 0  # January of the fourth year
+    f = found(checkup(str(write(tmp_path / "s", nt=YEARS, data=data))))
+    assert "time 1100..1139" in f["small"].message
+    assert len(f["small"].examples) == 4
+
+
+def test_long_gap_over_all_seasons_is_still_found(tmp_path):
+    data = np.random.default_rng(0).normal(280, 10, (YEARS, 40, 40)).astype("f4")
+    data[400:1000] = np.nan
+    f = found(checkup(str(write(tmp_path / "s", nt=YEARS, data=data))))
+    assert set(f) == {"small"}
+    assert "time 400..999" in f["small"].message

@@ -70,4 +70,8 @@ def parse_keys(sizes: dict[str, int], meta: Meta) -> tuple[np.ndarray, np.ndarra
 
 def main_axis(dims: list[str], grid: list[int]) -> int:
     """The axis along which gaps are described: time if there is one, else the one with the most chunks."""
-    return dims.index("time") if "time" in dims else int(np.argmax(grid))
+    if "time" in dims:
+        return dims.index("time")
+    # valid_time, time_counter, init_time; but not the forecast step (lead_time, prediction_timedelta).
+    named = [i for i, d in enumerate(dims) if "time" in d.lower() and "lead" not in d.lower() and "delta" not in d.lower()]
+    return max(named or range(len(grid)), key=lambda i: grid[i])

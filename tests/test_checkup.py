@@ -8,7 +8,7 @@ import zarr
 
 from zarr_checkup import checkup
 from zarr_checkup.cli import main
-from zarr_checkup.metadata import parse_meta
+from zarr_checkup.metadata import main_axis, parse_meta
 from zarr_checkup.rules import MIN_RAW, ranges
 from zarr_checkup.sample import classify
 from zarr_checkup.store import _cuts, _list_part
@@ -517,3 +517,22 @@ def test_dip_in_the_same_season_every_year_is_fine(tmp_path):
     assert not found(checkup(str(write(tmp_path / "a", nt=YEARS, data=data(), chunks=(10, 60, 60)))))
     f = found(checkup(str(write(tmp_path / "b", nt=YEARS, data=data(1100), chunks=(10, 60, 60)))))
     assert "time 1100..1109" in f["dip"].message
+
+
+@pytest.mark.parametrize("dim", ["time", "valid_time", "time_counter"])
+def test_gap_in_time_with_more_chunks_in_space(tmp_path, dim):
+    p = tmp_path / "s"
+    a = zarr.open_group(p, mode="w", zarr_format=3).create_array(
+        "tas", shape=(12, 320, 20), chunks=(1, 20, 20), dtype="f4", dimension_names=(dim, "y", "x"))  # fmt: skip
+    a[:] = np.random.default_rng(0).normal(size=a.shape)
+    for f in (p / "tas" / "c" / "7").rglob("0"):
+        if f.is_file():
+            f.unlink()
+    f = found(checkup(str(p)))
+    assert list(f) == ["missing"] and f["missing"].level == "check" and f"{dim} 7" in f["missing"].message
+
+
+def test_main_axis():
+    assert main_axis(["y", "time"], [99, 2]) == 1
+    assert main_axis(["init_time", "lead_time", "x"], [2, 50, 99]) == 0
+    assert main_axis(["y", "x"], [3, 9]) == 1

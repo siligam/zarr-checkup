@@ -1,6 +1,8 @@
 """Stores with planted faults: each test breaks one thing and expects exactly that finding."""
 
 import json
+from datetime import UTC, datetime, timedelta
+from importlib.metadata import version
 
 import numpy as np
 import pytest
@@ -10,7 +12,7 @@ from zarr_checkup import checkup
 from zarr_checkup.cli import main
 from zarr_checkup.metadata import item_size, main_axis, parse_meta
 from zarr_checkup.report import count
-from zarr_checkup.rules import LAYER, MIN_RAW, ranges
+from zarr_checkup.rules import LAYER, MIN_RAW, gaps, ranges
 from zarr_checkup.sample import classify, fill_values
 from zarr_checkup.store import _cuts, _list_part
 from zarr_checkup.timeaxis import beside
@@ -685,3 +687,25 @@ def test_stored_size():
     assert parse_meta(p2, {}).stored == 16
     assert parse_meta(p2 | {"filters": [{"id": "delta"}]}, {}).stored is None
     assert parse_meta(p2 | {"dtype": "|O"}, {}).stored is None
+
+
+@both
+def test_json_lists_every_missing_chunk(tmp_path, capsys, fmt):
+    p = write(tmp_path / "s", fmt, chunks=(1, 20, 40))  # 200 x 2 x 1 chunks
+    lost = [(t, 1, 0) for t in range(30, 180)] + [(5, 0, 0), (5, 1, 0), (6, 0, 0)]
+    for pos in lost:
+        (p / "tas" / (".".join(map(str, pos)) if fmt == 2 else "c/" + "/".join(map(str, pos)))).unlink()
+    assert main([str(p), "--json"]) == 1
+    report = json.loads(capsys.readouterr().out)
+    tas, time = report["arrays"]
+    numbers = [n for a, b in tas["missing"] for n in range(a, b + 1)]
+    assert sorted(lost) == [tuple(map(int, x)) for x in np.transpose(np.unravel_index(numbers, (200, 2, 1)))]
+    assert tas["missing"][0] == [10, 12] and time["missing"] == []
+    assert report["version"] == version("zarr-checkup")
+    assert datetime.now(UTC) - datetime.fromisoformat(report["checked"]) < timedelta(minutes=5)
+
+
+def test_gaps():
+    assert gaps(np.array([[1, 0], [0, 1]]), [2, 3]) == [[0, 0], [2, 2], [4, 5]]
+    assert gaps(np.zeros((0, 2), dtype=int), [2, 3]) == [[0, 5]]
+    assert gaps(np.zeros((0, 0), dtype=int), []) == [[0, 0]] and gaps(np.zeros((1, 0), dtype=int), []) == []

@@ -24,19 +24,34 @@ class Meta:
     inner: list[int] | None = None  # chunk shape inside a shard
 
 
+def item_size(dtype) -> int | None:
+    """Bytes per value; None if unknown or not fixed."""
+    if isinstance(dtype, dict) and dtype.get("name") in {"numpy.datetime64", "numpy.timedelta64"}:
+        return 8
+    if not isinstance(dtype, str) or dtype == "|O":
+        return None
+    try:
+        return np.dtype(dtype).itemsize or None
+    except (TypeError, ValueError):
+        return None
+
+
 def parse_meta(doc: dict, attrs: dict) -> Meta:
+    try:
+        return _parse_meta(doc, attrs)
+    except (KeyError, TypeError, AttributeError) as e:
+        raise CheckupError(f"metadata incomplete or damaged ({type(e).__name__}: {e})") from e
+
+
+def _parse_meta(doc: dict, attrs: dict) -> Meta:
     if doc["zarr_format"] == 2:
-        dtype = doc["dtype"]
-        item = np.dtype(dtype).itemsize if isinstance(dtype, str) and dtype != "|O" else None
+        item = item_size(doc["dtype"])
         packed = doc.get("compressor") is not None or bool(doc.get("filters"))
         return Meta(doc["shape"], doc["chunks"], item, packed, False, doc.get("dimension_separator", "."), "",
                     attrs.get("_ARRAY_DIMENSIONS"))  # fmt: skip
     if doc["chunk_grid"]["name"] != "regular":
         raise CheckupError(f"chunk grid '{doc['chunk_grid']['name']}' is not supported")
-    try:
-        item = np.dtype(doc["data_type"]).itemsize or None
-    except TypeError:
-        item = None
+    item = item_size(doc["data_type"])
     enc = doc["chunk_key_encoding"]
     default = enc["name"] == "default"
     codecs = [c["name"] for c in doc["codecs"]]

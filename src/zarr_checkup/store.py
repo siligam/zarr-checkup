@@ -77,7 +77,7 @@ def _list_part(store, name: str, after: str | None, until: str | None) -> dict[s
     return out
 
 
-def _known_arrays(store, root_files) -> set[str]:
+def _known_arrays(store, root_files, damaged: dict[str, str]) -> set[str]:
     """Names of the arrays in the consolidated metadata, so that their folders need not be looked through."""
     try:
         if ".zmetadata" in root_files:
@@ -86,14 +86,17 @@ def _known_arrays(store, root_files) -> set[str]:
         if "zarr.json" in root_files:
             doc = json.loads(bytes(obstore.get(store, "zarr.json").bytes())).get("consolidated_metadata") or {}
             return {k for k, m in doc.get("metadata", {}).items() if m["node_type"] == "array"}
-    except (KeyError, ValueError, AttributeError, TypeError):
-        pass  # damaged consolidated metadata: look through the folders
+    except (KeyError, ValueError, AttributeError, TypeError) as e:
+        # Look through the folders instead. Damage in a zarr.json is found again when it is read as a node.
+        if ".zmetadata" in root_files:
+            damaged[".zmetadata"] = f"{type(e).__name__}: {e}"
     return set()
 
 
 def find_arrays(store, pool, only: set[str] | None):
-    """Find the arrays. Returns {name: (metadata document, attributes, {key: size})} and the root's file names."""
-    documents, root_files, known = {}, set(), set()
+    """Find the arrays. Returns {name: (metadata document, attributes, {key: size})}, the root's file names, and
+    {name: reason} for metadata that can't be read."""
+    documents, root_files, known, damaged = {}, set(), set(), {}
 
     def get(path):
         try:
@@ -102,11 +105,17 @@ def find_arrays(store, pool, only: set[str] | None):
             return None
 
     def load(name, doc):
-        d = get(_join(name, doc))
-        if d is None or (doc == "zarr.json" and d["node_type"] == "group"):
+        try:
+            d = get(_join(name, doc))
+            if d is None or (doc == "zarr.json" and d["node_type"] == "group"):
+                return None
+            attrs = (get(_join(name, ".zattrs")) if doc == ".zarray" else d.get("attributes")) or {}
+            if not isinstance(d, dict) or not isinstance(attrs, dict):
+                raise TypeError("not a JSON object")
+            return d, attrs
+        except (KeyError, ValueError, AttributeError, TypeError) as e:
+            damaged[name or "/"] = f"{type(e).__name__}: {e}"
             return None
-        attrs = (get(_join(name, ".zattrs")) if doc == ".zarray" else d.get("attributes")) or {}
-        return d, attrs
 
     level = [("", 0)]
     while level:
@@ -126,7 +135,7 @@ def find_arrays(store, pool, only: set[str] | None):
             files = {o["path"][cut:] for o in res["objects"]}
             if not name:
                 root_files = files
-                known = _known_arrays(store, files)
+                known = _known_arrays(store, files, damaged)
             doc = ".zarray" if ".zarray" in files else "zarr.json" if "zarr.json" in files else None
             if doc:
                 found.append((name, doc))
@@ -138,10 +147,11 @@ def find_arrays(store, pool, only: set[str] | None):
             if got:
                 documents[name] = got
         level = [(p, n) for p, n in following
-                 if not any(s == "" or p == s or p.startswith(s + "/") for s in documents)]  # fmt: skip
+                 if not any(s == "" or p == s or p.startswith(s + "/") for s in [*documents, *damaged])]  # fmt: skip
 
     if only:
         documents = {n: d for n, d in documents.items() if n in only}
+        damaged = {n: d for n, d in damaged.items() if n in only}
     jobs = []
     for name, (doc, attrs) in documents.items():
         cuts = []
@@ -150,13 +160,13 @@ def find_arrays(store, pool, only: set[str] | None):
                 meta = parse_meta(doc, attrs)
                 count = math.prod(math.ceil(s / c) if c else 0 for s, c in zip(meta.shape, meta.chunks))
                 cuts = _cuts(meta, min(count // PART, MAX_PARTS))
-            except (CheckupError, KeyError):
-                pass
+            except CheckupError:
+                pass  # reported later
         jobs += [(name, a, b) for a, b in zip([None, *cuts], [*cuts, None])]
     arrays = {name: (doc, attrs, {}) for name, (doc, attrs) in documents.items()}
     for (name, _, _), part in zip(jobs, pool.map(lambda j: _list_part(store, *j), jobs)):
         arrays[name][2].update(part)
-    return arrays, root_files
+    return arrays, root_files, damaged
 
 
 def coordinates(store):

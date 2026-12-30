@@ -19,6 +19,7 @@ chunks can be intended (Zarr may skip chunks that hold only the fill value).
 | small | CHECK | some chunks are nearly empty, others at the same position are not (NOTE without a time axis) |
 | long-gap | CHECK | more than half of the chunks at a position are nearly empty, in one stretch |
 | month-edge | CHECK | the chunks with the first (or last) time step of each month are a little smaller than their neighbours |
+| damaged, skipped | CHECK | metadata that can't be read; an array that was not checked, for example because of uneven chunks |
 | zero-bytes, outside | CHECK | broken objects; objects left over from a resize |
 | no-arrays, not-consolidated | CHECK | nothing in the store; no `.zmetadata` in a Zarr v2 store |
 | seasonal | NOTE | nearly empty, like the same season in at least a third of the other years (summer snow) |

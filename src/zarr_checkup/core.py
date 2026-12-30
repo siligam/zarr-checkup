@@ -24,14 +24,16 @@ def checkup(target: str, *, arrays: list[str] | None = None, small: float = 0.5,
     store = open_store(target, **store_args)
     with ThreadPoolExecutor(workers) as pool:
         try:
-            found, root_files = find_arrays(store, pool, set(arrays) if arrays else None)
+            found, root_files, damaged = find_arrays(store, pool, set(arrays) if arrays else None)
         except (obstore.exceptions.BaseError, OSError) as e:
             raise CheckupError(f"can't list {target}: {str(e).splitlines()[0][:300]}") from e
-    if arrays and (unknown := set(arrays) - set(found)):
+    if arrays and (unknown := set(arrays) - set(found) - set(damaged)):
         raise CheckupError(f"no such array: {', '.join(sorted(unknown))}")
     if not found and not root_files & META:
         raise CheckupError(f"no Zarr metadata at {target}")
     report = Report(target, sum(len(f) for _, _, f in found.values()), 0.0, [])
+    for name, reason in sorted(damaged.items()):
+        report.findings.append(Finding("check", "damaged", f"can't read the metadata of {name} ({reason})"))
     if not found:
         report.findings.append(Finding("check", "no-arrays", "the store has no arrays"))
     elif ".zgroup" in root_files and ".zmetadata" not in root_files:
@@ -42,10 +44,11 @@ def checkup(target: str, *, arrays: list[str] | None = None, small: float = 0.5,
         group = name.rpartition("/")[0]
         try:
             meta = parse_meta(doc, attrs)
-            rep = check_array(name, meta, files, small, lambda dim, g=group: coord_of(g, dim))
-        except (CheckupError, KeyError) as e:
+        except CheckupError as e:
             rep = ArrayReport(name or "/", doc.get("shape", []), [], 0, 0)
-            rep.add("note", "skipped", f"not checked: {e}")
+            rep.add("check", "skipped", f"not checked: {e}")
+        else:
+            rep = check_array(name, meta, files, small, lambda dim, g=group: coord_of(g, dim))
         report.arrays.append(rep)
     if sample:
         with ThreadPoolExecutor(4) as pool:

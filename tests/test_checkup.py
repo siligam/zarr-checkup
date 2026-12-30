@@ -8,7 +8,7 @@ import zarr
 
 from zarr_checkup import checkup
 from zarr_checkup.cli import main
-from zarr_checkup.metadata import main_axis, parse_meta
+from zarr_checkup.metadata import item_size, main_axis, parse_meta
 from zarr_checkup.rules import MIN_RAW, ranges
 from zarr_checkup.sample import classify, fill_values
 from zarr_checkup.store import _cuts, _list_part
@@ -560,3 +560,33 @@ def test_lost_step_with_the_fill_value_of_xarray(tmp_path):
     zarr.open_array(p / "tas", mode="r+").attrs["_FillValue"] = "AAAAAICHw8A="
     f = found(checkup(str(p), sample=2))["dip"]
     assert f.level == "check" and "1 of 10 time steps without data" in f.sample
+
+
+@both
+@pytest.mark.parametrize("text", ["", '{"zarr_format": 3, "sha', "[]", '{"zarr_format": 3}'])
+def test_damaged_metadata_is_reported(tmp_path, fmt, text):
+    p = write(tmp_path / "s", fmt)
+    (p / "tas" / (".zarray" if fmt == 2 else "zarr.json")).write_text(text)
+    r = checkup(str(p))
+    assert r.needs_look and "time" in {a.name for a in r.arrays}
+    kinds = {f.kind for f in r.findings} | {f.kind for a in r.arrays for f in a.findings}
+    assert kinds & {"damaged", "skipped"}
+
+
+def test_damaged_consolidated_metadata(tmp_path):
+    p = write(tmp_path / "s")
+    (p / ".zmetadata").write_text("{")
+    r = checkup(str(p))
+    assert [f.kind for f in r.findings] == ["damaged"] and {a.name for a in r.arrays} == {"tas", "time"}
+
+
+def test_uneven_chunks_are_not_called_fine(tmp_path):
+    p = write(tmp_path / "s", 3)
+    f = p / "tas" / "zarr.json"
+    f.write_text(f.read_text().replace('"regular"', '"rectilinear"'))
+    assert found(checkup(str(p)))["skipped"].level == "check"
+
+
+def test_item_size():
+    assert [item_size(x) for x in ("<f4", "float64", "|O", "<x9", "string", [["a", "<f4"]])] == [4, 8] + [None] * 4
+    assert item_size({"name": "numpy.datetime64", "configuration": {"unit": "s", "scale_factor": 1}}) == 8

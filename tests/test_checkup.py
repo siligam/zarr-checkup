@@ -318,12 +318,17 @@ def test_array_missing_from_consolidated_metadata_is_still_found(tmp_path, fmt):
     assert {a.name for a in checkup(str(p)).arrays} == {"tas", "time", "late"}
 
 
-def test_array_gone_but_still_in_consolidated_metadata(tmp_path):
+@both
+@pytest.mark.parametrize("arrays", [None, ["tas"]])
+def test_array_gone_but_still_in_consolidated_metadata(tmp_path, fmt, arrays):
     import shutil
 
-    p = write(tmp_path / "s")
+    p = write(tmp_path / "s", fmt)
+    zarr.consolidate_metadata(p)
     shutil.rmtree(p / "tas")
-    assert {a.name for a in checkup(str(p)).arrays} == {"time"}
+    r = checkup(str(p), arrays=arrays)
+    assert "tas" not in {a.name for a in r.arrays}
+    assert next(f for f in r.findings if f.kind == "gone").message.endswith(": tas")
 
 
 def test_quiet_places_without_time_are_a_note(tmp_path):
@@ -590,3 +595,16 @@ def test_uneven_chunks_are_not_called_fine(tmp_path):
 def test_item_size():
     assert [item_size(x) for x in ("<f4", "float64", "|O", "<x9", "string", [["a", "<f4"]])] == [4, 8] + [None] * 4
     assert item_size({"name": "numpy.datetime64", "configuration": {"unit": "s", "scale_factor": 1}}) == 8
+
+
+def test_consolidated_array_below_folders_without_metadata(tmp_path):
+    p = tmp_path / "s"
+    write(p / "a" / "b" / "c")
+    doc = json.loads((p / "a" / "b" / "c" / ".zmetadata").read_text())
+    doc["metadata"] = {f"a/b/c/{k}": v for k, v in doc["metadata"].items() if "/" in k} | {".zgroup": {"zarr_format": 2}}
+    (p / ".zmetadata").write_text(json.dumps(doc))
+    (p / ".zgroup").write_text('{"zarr_format": 2}')
+    for f in (".zmetadata", ".zgroup", ".zattrs"):
+        (p / "a" / "b" / "c" / f).unlink(missing_ok=True)
+    r = checkup(str(p))
+    assert {a.name for a in r.arrays} == {"a/b/c/tas", "a/b/c/time"} and not r.findings

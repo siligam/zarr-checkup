@@ -94,8 +94,8 @@ def _known_arrays(store, root_files, damaged: dict[str, str]) -> set[str]:
 
 
 def find_arrays(store, pool, only: set[str] | None):
-    """Find the arrays. Returns {name: (metadata document, attributes, {key: size})}, the root's file names, and
-    {name: reason} for metadata that can't be read."""
+    """Find the arrays. Returns {name: (metadata document, attributes, {key: size})}, the root's file names,
+    {name: reason} for metadata that can't be read, and the arrays that are only in the consolidated metadata."""
     documents, root_files, known, damaged = {}, set(), set(), {}
 
     def get(path):
@@ -149,7 +149,14 @@ def find_arrays(store, pool, only: set[str] | None):
         level = [(p, n) for p, n in following
                  if not any(s == "" or p == s or p.startswith(s + "/") for s in [*documents, *damaged])]  # fmt: skip
 
+    # Consolidated arrays below folders without metadata were not reached. What can't be read now is gone.
+    rest = sorted(known - set(documents) - set(damaged))
+    for name, got in zip(rest, pool.map(load, rest, [".zarray" if ".zmetadata" in root_files else "zarr.json"] * len(rest))):
+        if got:
+            documents[name] = got
+    gone = known - set(documents) - set(damaged)
     if only:
+        gone &= only
         documents = {n: d for n, d in documents.items() if n in only}
         damaged = {n: d for n, d in damaged.items() if n in only}
     jobs = []
@@ -166,7 +173,7 @@ def find_arrays(store, pool, only: set[str] | None):
     arrays = {name: (doc, attrs, {}) for name, (doc, attrs) in documents.items()}
     for (name, _, _), part in zip(jobs, pool.map(lambda j: _list_part(store, *j), jobs)):
         arrays[name][2].update(part)
-    return arrays, root_files, damaged
+    return arrays, root_files, damaged, gone
 
 
 def coordinates(store):

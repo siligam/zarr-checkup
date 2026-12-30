@@ -24,16 +24,19 @@ def checkup(target: str, *, arrays: list[str] | None = None, small: float = 0.5,
     store = open_store(target, **store_args)
     with ThreadPoolExecutor(workers) as pool:
         try:
-            found, root_files, damaged = find_arrays(store, pool, set(arrays) if arrays else None)
+            found, root_files, damaged, gone = find_arrays(store, pool, set(arrays) if arrays else None)
         except (obstore.exceptions.BaseError, OSError) as e:
             raise CheckupError(f"can't list {target}: {str(e).splitlines()[0][:300]}") from e
-    if arrays and (unknown := set(arrays) - set(found) - set(damaged)):
+    if arrays and (unknown := set(arrays) - set(found) - set(damaged) - gone):
         raise CheckupError(f"no such array: {', '.join(sorted(unknown))}")
     if not found and not root_files & META:
         raise CheckupError(f"no Zarr metadata at {target}")
     report = Report(target, sum(len(f) for _, _, f in found.values()), 0.0, [])
     for name, reason in sorted(damaged.items()):
         report.findings.append(Finding("check", "damaged", f"can't read the metadata of {name} ({reason})"))
+    if gone:
+        report.findings.append(Finding("check", "gone", "in the consolidated metadata, but not in the store: "
+                               f"{', '.join(sorted(gone))}"))  # fmt: skip
     if not found:
         report.findings.append(Finding("check", "no-arrays", "the store has no arrays"))
     elif ".zgroup" in root_files and ".zmetadata" not in root_files:

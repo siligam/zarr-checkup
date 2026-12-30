@@ -373,3 +373,17 @@ def test_place_that_is_mostly_dry_is_fine(tmp_path):
     data = np.zeros((NT, 40, 40), "f4")
     data[(np.arange(NT) % 40) < 10] = np.random.default_rng(0).normal(280, 10, (50, 40, 40))
     assert not checkup(str(write(tmp_path / "s", data=data))).needs_look
+
+
+def test_sparse_field_around_the_limit_is_not_a_long_gap(tmp_path):
+    # About 0.3 % to 1.2 % of the raw size: only the last few chunks are above the limit of 1 %.
+    data = np.zeros((NT, 40, 40), "f4")
+    rng = np.random.default_rng(0)
+    for i in range(20):
+        n = 10 + 7 * i
+        data[i * CT, : (n + 39) // 40, :].flat[:n] = rng.normal(5, 1, n)
+    p = write(tmp_path / "s", data=data)
+    share = [chunk(p, 2, i).stat().st_size / 64000 for i in range(20)]
+    assert min(share) < 0.01 < max(share) < 0.02
+    assert sum(x < 0.01 for x in share) > 10
+    assert not checkup(str(p)).needs_look

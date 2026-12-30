@@ -317,7 +317,12 @@ def check_array(name: str, meta: Meta, sizes: dict[str, int], small: float = 0.5
     by_time = np.lexsort((t, g))
     turn = (np.diff(flat[by_time]) != 0) & (np.diff(g[by_time]) == 0)
     turns = np.bincount(g[by_time][1:][turn], minlength=len(used))
+    # The two groups must be clearly apart, not one field that hovers around the limit (light rain).
+    largest_flat = np.zeros(len(used))
+    np.maximum.at(largest_flat, g[flat], s[flat])
+    usual_full = np.bincount(g[~flat], s[~flat], len(used)) / np.maximum(np.bincount(g[~flat], minlength=len(used)), 1)
     long_gap = (count >= MIN_COMPARE) & (median < CONSTANT * raw) & (turns >= 1) & (turns <= 2)
+    long_gap &= largest_flat < small * usual_full
     if not in_space and (hit := long_gap[g] & flat).any():
         rep.add("check", "long-gap", f"{int(hit.sum())} {what} in one long stretch are nearly empty, the others at their "
                 f"position are not: {where(t[hit], main)}", at[hit])  # fmt: skip

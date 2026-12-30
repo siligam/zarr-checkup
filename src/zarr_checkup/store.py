@@ -6,6 +6,7 @@ import json
 import math
 from functools import cache
 from pathlib import Path
+from typing import Any
 from urllib.parse import urlsplit
 
 import numpy as np
@@ -28,7 +29,7 @@ def open_store(target: str, anon: bool = False, endpoint: str | None = None, reg
             raise CheckupError(f"no such folder: {path}")
         return LocalStore(path)
     path = u.path.strip("/")
-    extra = {"region": region} if region else {}
+    extra: dict[str, Any] = {"region": region} if region else {}
     if u.scheme == "https":
         if u.netloc.endswith("amazonaws.com"):
             return from_url(target.rstrip("/"), skip_signature=True, **extra)
@@ -97,7 +98,7 @@ def find_arrays(store, pool, only: set[str] | None):
     def get(path):
         try:
             return json.loads(bytes(obstore.get(store, path).bytes()))
-        except (obstore.exceptions.NotFoundError, FileNotFoundError):
+        except (obstore.exceptions.NotFoundError, FileNotFoundError):  # ty: ignore[deprecated] - older obstore raises it
             return None
 
     def load(name, doc):
@@ -170,9 +171,10 @@ def coordinates(store):
             array = zarr.open_array(ObjectStore(store, read_only=True), path=_join(group, dim), mode="r")
             if array.ndim != 1:
                 return None
-            values, attrs = array[:], array.attrs
-            if " since " in attrs.get("units", ""):
-                dates = cftime.num2date(values, attrs["units"], attrs.get("calendar", "standard"))
+            values = np.asarray(array[:])
+            units = str(array.attrs.get("units", ""))
+            if " since " in units:
+                dates = cftime.num2date(values, units, str(array.attrs.get("calendar", "standard")))
                 return [d.strftime("%Y-%m-%d %H:%M") for d in dates]
             if values.dtype.kind == "M":
                 return [str(v)[:16].replace("T", " ") for v in values]

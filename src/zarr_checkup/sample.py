@@ -70,7 +70,7 @@ def read_samples(store, found, reports: list[ArrayReport], number: int, pool) ->
             for i in pick:
                 # The inner chunk in the middle of the shard; for size == meta.chunks this is the whole chunk.
                 first = [p * c + (c // z // 2) * z for p, c, z in zip(finding.examples[i], meta.chunks, size)]
-                data = array[tuple(slice(a, a + z) for a, z in zip(first, size))]
+                data = np.asarray(array[tuple(slice(a, a + z) for a, z in zip(first, size))])
                 text = classify(data, fills)
                 if inside and text == "varied values":
                     lost, steps = lost_steps(data, axis, fills)

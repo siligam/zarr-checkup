@@ -40,9 +40,24 @@ def item_size(dtype) -> int | None:
 
 def parse_meta(doc: dict, attrs: dict) -> Meta:
     try:
-        return _parse_meta(doc, attrs)
+        meta = _parse_meta(doc, attrs)
     except (KeyError, TypeError, AttributeError) as e:
         raise CheckupError(f"metadata incomplete or damaged ({type(e).__name__}: {e})") from e
+    if not _fits(meta.shape, meta.chunks):
+        raise CheckupError(f"metadata damaged (shape {meta.shape} and chunks {meta.chunks} don't fit together)")
+    return meta
+
+
+def _fits(shape, chunks) -> bool:
+    """One chunk length per dimension, all whole numbers and none negative. 0 is fine only for a dimension without data."""
+    if not isinstance(shape, list) or not isinstance(chunks, list) or len(shape) != len(chunks):
+        return False
+    return all(type(s) is int and type(c) is int and s >= 0 and c >= (s > 0) for s, c in zip(shape, chunks))
+
+
+def _names(dims) -> list[str] | None:
+    """The dimension names; None if there are none, or if one is not a proper name."""
+    return dims if isinstance(dims, list) and dims and all(isinstance(d, str) and d for d in dims) else None
 
 
 def _parse_meta(doc: dict, attrs: dict) -> Meta:
@@ -50,14 +65,13 @@ def _parse_meta(doc: dict, attrs: dict) -> Meta:
         item = item_size(doc["dtype"])
         packed = doc.get("compressor") is not None or bool(doc.get("filters"))
         return Meta(doc["shape"], doc["chunks"], item, packed, False, doc.get("dimension_separator", "."), "",
-                    attrs.get("_ARRAY_DIMENSIONS"), stored=None if packed or not item else math.prod(doc["chunks"]) * item)  # fmt: skip
+                    _names(attrs.get("_ARRAY_DIMENSIONS")), stored=None if packed or not item else math.prod(doc["chunks"]) * item)  # fmt: skip
     if doc["chunk_grid"]["name"] != "regular":
         raise CheckupError(f"chunk grid '{doc['chunk_grid']['name']}' is not supported")
     item = item_size(doc["data_type"])
     enc = doc["chunk_key_encoding"]
     default = enc["name"] == "default"
     codecs = [c["name"] for c in doc["codecs"]]
-    dims = doc.get("dimension_names")
     shape = doc["chunk_grid"]["configuration"]["chunk_shape"]
     # These codecs keep the size, only the checksum adds 4 bytes.
     plain = item and set(codecs) <= {"transpose", "bytes", "crc32c"}
@@ -65,7 +79,7 @@ def _parse_meta(doc: dict, attrs: dict) -> Meta:
     return Meta(doc["shape"], shape, item, len(codecs) > 1 or
                 "sharding_indexed" in codecs, "sharding_indexed" in codecs,
                 enc.get("configuration", {}).get("separator", "/" if default else "."), "c" if default else "",
-                dims if dims and all(dims) else None,
+                _names(doc.get("dimension_names")),
                 next((c["configuration"]["chunk_shape"] for c in doc["codecs"] if c["name"] == "sharding_indexed"),
                      None), stored)  # fmt: skip
 

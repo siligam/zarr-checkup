@@ -11,7 +11,7 @@ import zarr
 from zarr_checkup import checkup
 from zarr_checkup.cli import main
 from zarr_checkup.metadata import item_size, main_axis, parse_meta
-from zarr_checkup.report import count
+from zarr_checkup.report import CheckupError, count
 from zarr_checkup.rules import LAYER, MIN_RAW, gaps, ranges
 from zarr_checkup.sample import classify, fill_values
 from zarr_checkup.store import _cuts, _list_part
@@ -579,6 +579,54 @@ def test_damaged_metadata_is_reported(tmp_path, fmt, text):
     assert r.needs_look and "time" in {a.name for a in r.arrays}
     kinds = {f.kind for f in r.findings} | {f.kind for a in r.arrays for f in a.findings}
     assert kinds & {"damaged", "skipped"}
+
+
+@both
+@pytest.mark.parametrize("shape, chunks", [
+    ([200, 40, 40], [10]), ([200, 40, 40], [0, 40, 40]), ([200, 40, 40], [-10, 40, 40]), ([200, 40, 40], ["10", 40, 40]),
+    ([-200, 40, 40], [10, 40, 40]), ("abc", [10, 40, 40]), (None, [10, 40, 40]),
+])  # fmt: skip
+def test_shape_and_chunks_that_do_not_fit(tmp_path, fmt, shape, chunks):
+    """Only this array is skipped, the others are still checked."""
+    p = write(tmp_path / "s", fmt)
+    f = p / "tas" / (".zarray" if fmt == 2 else "zarr.json")
+    doc = json.loads(f.read_text())
+    doc["shape"] = shape
+    if fmt == 2:
+        doc["chunks"] = chunks
+    else:
+        doc["chunk_grid"]["configuration"]["chunk_shape"] = chunks
+    f.write_text(json.dumps(doc))
+    r = checkup(str(p), sample=2)
+    assert set(found(r)) == {"skipped"} and found(r)["skipped"].level == "check"
+    assert not found(r, "time") and isinstance(next(a for a in r.arrays if a.name == "tas").shape, list)
+
+
+@both
+@pytest.mark.parametrize("chunk", [0, 1])
+def test_dimension_without_data_is_not_damaged(fmt, chunk):
+    doc = {"zarr_format": 2, "shape": [0], "chunks": [chunk], "dtype": "<f4"} if fmt == 2 else {
+        "zarr_format": 3, "shape": [0], "data_type": "float32", "codecs": [{"name": "bytes"}],
+        "chunk_grid": {"name": "regular", "configuration": {"chunk_shape": [chunk]}},
+        "chunk_key_encoding": {"name": "default"}}  # fmt: skip
+    assert parse_meta(doc, {}).shape == [0]
+
+
+@both
+@pytest.mark.parametrize("dims", [["time", None, "lon"], [1, 2, 3], "abc", 5])
+def test_unusable_dimension_names_are_left_out(tmp_path, fmt, dims):
+    p = write(tmp_path / "s", fmt)
+    f = p / "tas" / (".zattrs" if fmt == 2 else "zarr.json")
+    doc = json.loads(f.read_text())
+    doc["_ARRAY_DIMENSIONS" if fmt == 2 else "dimension_names"] = dims
+    f.write_text(json.dumps(doc))
+    chunk(p, fmt, 7).unlink()
+    assert "dim0 70..79" in found(checkup(str(p)))["missing"].message
+
+
+def test_workers_must_be_positive(tmp_path):
+    with pytest.raises(CheckupError, match="workers must be at least 1"):
+        checkup(str(write(tmp_path / "s")), workers=0)
 
 
 def test_damaged_consolidated_metadata(tmp_path):

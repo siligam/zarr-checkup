@@ -28,6 +28,8 @@ def checkup(target: str, *, arrays: list[str] | None = None, small: float = 0.5,
         raise CheckupError(f"small must be above 0 and at most 1, not {small}")
     if sample < 0:
         raise CheckupError(f"sample must not be negative, but is {sample}")
+    if workers < 1:
+        raise CheckupError(f"workers must be at least 1, not {workers}")
     begin = time.monotonic()
     try:
         store = open_store(target, **store_args)
@@ -59,7 +61,8 @@ def checkup(target: str, *, arrays: list[str] | None = None, small: float = 0.5,
         try:
             meta = parse_meta(doc, attrs)
         except CheckupError as e:
-            rep = ArrayReport(name or "/", doc.get("shape", []), [], 0, 0)
+            shape = doc.get("shape")
+            rep = ArrayReport(name or "/", shape if isinstance(shape, list) else [], [], 0, 0)
             rep.add("check", "skipped", f"not checked: {e}")
         else:
             rep = check_array(name, meta, files, small, lambda dim, g=group: coord_of(g, dim))

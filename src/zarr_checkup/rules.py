@@ -35,6 +35,14 @@ def ranges(numbers) -> list[tuple[int, int]]:
     return list(zip(n[np.r_[0, cut + 1]].tolist(), n[np.r_[cut, len(n) - 1]].tolist()))
 
 
+def gaps(idx: np.ndarray, grid: list[int]) -> list[list[int]]:
+    """The chunks that are not in `idx`, as ranges of chunk numbers. Needs memory for the present chunks only."""
+    there = np.sort(np.ravel_multi_index(tuple(idx.T), grid)) if grid else np.zeros(len(idx), dtype=np.int64)
+    edge = np.r_[-1, there, math.prod(grid)]
+    hole = np.flatnonzero(np.diff(edge) > 1)
+    return np.stack([edge[hole] + 1, edge[hole + 1] - 1], axis=1).tolist()
+
+
 def describe(numbers, chunk: int, length: int, dim: str, coord, limit: int = 5) -> str:
     """Chunk numbers along one dimension as index ranges, with dates when the coordinate is known."""
     out, found = [], ranges(numbers)
@@ -134,6 +142,7 @@ def check_array(name: str, meta: Meta, sizes: dict[str, int], small: float = 0.5
         rep.add("check", "outside", f"{count(outside, what, 'lie')} outside the shape (left over from a resize?)")
     if not expected:
         return rep
+    rep.missing = gaps(idx, grid)
     if not len(idx):
         # Scalars such as spatial_ref often carry only attributes.
         rep.add("check" if grid else "note", "empty", f"none of the {expected} {what} exist; "

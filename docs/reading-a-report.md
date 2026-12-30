@@ -55,3 +55,23 @@ the [known limits](rules.md#known-limits).
 The exit code is 1 as soon as there is a CHECK, and 2 if the store could not be checked. NOTEs alone give 0.
 
     zarr-checkup example.zarr --json > report.json
+
+The JSON report has the version of `zarr-checkup` and the time of the check (UTC). For each array, `missing` lists every
+chunk (or shard) that doesn't exist, as ranges of numbers, both ends included. The numbers count through the chunk grid with
+the last dimension fastest. To get the positions back:
+
+```python
+import json
+import math
+
+import numpy as np
+
+with open("report.json") as f:
+    report = json.load(f)
+for array in report["arrays"]:
+    grid = [math.ceil(s / c) for s, c in zip(array["shape"], array["chunks"])]
+    for first, last in array["missing"]:
+        print(array["name"], np.transpose(np.unravel_index(range(first, last + 1), grid)).tolist())
+```
+
+`examples` in a finding holds at most 100 positions.

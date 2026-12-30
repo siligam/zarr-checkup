@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
+from importlib.metadata import version
 
 import numpy as np
 
@@ -31,6 +33,9 @@ class ArrayReport:
     present: int
     sharded: bool = False
     findings: list[Finding] = field(default_factory=list)
+    # Every chunk that doesn't exist, as ranges [first, last] of chunk numbers. The numbers count through the chunk
+    # grid with the last dimension fastest, like numpy.unravel_index.
+    missing: list[list[int]] = field(default_factory=list)
 
     def add(self, level, kind, message, idx=()):
         pick = np.unique(np.linspace(0, len(idx) - 1, min(len(idx), MAX_EXAMPLES)).astype(int)) if len(idx) else []
@@ -44,6 +49,8 @@ class Report:
     seconds: float
     arrays: list[ArrayReport]
     findings: list[Finding] = field(default_factory=list)
+    version: str = field(default_factory=lambda: version("zarr-checkup"))
+    checked: str = field(default_factory=lambda: datetime.now(UTC).isoformat(timespec="seconds"))  # UTC, when the listing was done
 
     @property
     def needs_look(self) -> bool:

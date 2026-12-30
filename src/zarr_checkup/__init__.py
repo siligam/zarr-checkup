@@ -9,6 +9,8 @@ import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass, field
+from datetime import UTC, datetime
+from functools import cache
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -269,10 +271,15 @@ def check_array(name: str, meta: Meta, sizes: dict[str, int], small: float = 0.5
     if (missing := int(absent.sum())) > 0:
         total = len(used) * grid[main]
         whole, part = np.flatnonzero(absent == len(used)), np.flatnonzero((absent > 0) & (absent < len(used)))
+        # Some stores reserve space for days to come.
+        when = coord_of(dims[main]) if coord_of else None
+        start = int(np.flatnonzero(absent)[0]) * meta.chunks[main]
+        today = datetime.now(UTC).strftime("%Y-%m-%d")
+        ahead = when is not None and start < len(when) and when[start][:10] > today
         bits = [where(whole, main)] if len(whole) else []
         if len(part):
             bits.append("partly: " + where(part, main))
-        rep.add("check", "missing", f"{missing} of {total} {what} missing ({100 * missing / total:.1f} %), "
+        rep.add("note" if ahead else "check", "missing", ("all in the future: " if ahead else "") + f"{missing} of {total} {what} missing ({100 * missing / total:.1f} %), "
                 f"they read as the fill value: {'; '.join(bits)}")  # fmt: skip
 
     # Sizes. Coordinates compress very well, and short chunks at the edge hold less data in some layouts.
@@ -305,6 +312,15 @@ def check_array(name: str, meta: Meta, sizes: dict[str, int], small: float = 0.5
     ok &= median >= CONSTANT * raw
     low = ok[g] & (s < small * median[g])
     flat = s < CONSTANT * raw
+    # If more than half is empty, the median is the empty size. One long empty stretch is still suspicious, a place
+    # that switches between empty and full again and again (dry season, ice) is not.
+    by_time = np.lexsort((t, g))
+    turn = (np.diff(flat[by_time]) != 0) & (np.diff(g[by_time]) == 0)
+    turns = np.bincount(g[by_time][1:][turn], minlength=len(used))
+    long_gap = (count >= MIN_COMPARE) & (median < CONSTANT * raw) & (turns >= 1) & (turns <= 2)
+    if not in_space and (hit := long_gap[g] & flat).any():
+        rep.add("check", "long-gap", f"{int(hit.sum())} {what} in one long stretch are nearly empty, the others at their "
+                f"position are not: {where(t[hit], main)}", at[hit])  # fmt: skip
     every_year = np.zeros(len(s), dtype=bool)
     year = years(coord_of(dims[main])) if (low & flat).any() and coord_of else None
     if year is not None and len(year) == meta.shape[main]:
@@ -431,19 +447,19 @@ def _walk(store, pool, only: set[str] | None):
     return arrays, root_files
 
 
-def _coordinates(store, arrays):
+def _coordinates(store):
     """A function that returns a dimension's coordinate as text (reads that one small array), or None."""
     import cftime
     import zarr
     from zarr.storage import ObjectStore
 
+    @cache
     def coord_of(group: str, dim: str):
-        name = _join(group, dim)
-        if name not in arrays or len(arrays[name][0]["shape"]) != 1:
-            return None
-        attrs = arrays[name][1]
         try:
-            values = zarr.open_array(ObjectStore(store, read_only=True), path=name, mode="r")[:]
+            array = zarr.open_array(ObjectStore(store, read_only=True), path=_join(group, dim), mode="r")
+            if array.ndim != 1:
+                return None
+            values, attrs = array[:], array.attrs
             if " since " in attrs.get("units", ""):
                 dates = cftime.num2date(values, attrs["units"], attrs.get("calendar", "standard"))
                 return [d.strftime("%Y-%m-%d %H:%M") for d in dates]
@@ -518,7 +534,7 @@ def read_samples(store, found, reports: list[ArrayReport], number: int, pool) ->
         if set(seen) == {"varied values"}:
             finding.level = "note"
 
-    kinds = {"constant", "small", "seasonal", "sparse", "smaller"}
+    kinds = {"constant", "small", "long-gap", "seasonal", "sparse", "smaller"}
     list(pool.map(one, [(r, f) for r in reports for f in r.findings if f.kind in kinds and f.examples]))
 
 
@@ -545,7 +561,7 @@ def checkup(target: str, *, arrays: list[str] | None = None, small: float = 0.5,
     elif ".zgroup" in root_files and ".zmetadata" not in root_files:
         report.findings.append(Finding("check", "not-consolidated", "no .zmetadata: over https the store may "
                                "open as an empty dataset"))  # fmt: skip
-    coord_of = _coordinates(store, found)
+    coord_of = _coordinates(store)
     for name, (doc, attrs, files) in sorted(found.items()):
         group = name.rpartition("/")[0]
         try:

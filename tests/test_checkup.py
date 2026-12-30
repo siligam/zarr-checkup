@@ -332,3 +332,44 @@ def test_quiet_places_without_time_are_a_note(tmp_path):
     r = checkup(str(p))
     assert found(r, "rain")["small"].level == "note"
     assert not r.needs_look
+
+
+@both
+def test_array_filter_keeps_dates_and_seasons(tmp_path, fmt):
+    r = checkup(str(write(tmp_path / "s", fmt, nt=YEARS, data=snow())), arrays=["tas"])
+    assert "seasonal" in found(r)
+    assert not r.needs_look
+    p = write(tmp_path / "gap", fmt)
+    chunk(p, fmt, 3).unlink()
+    assert "2000-01-31" in found(checkup(str(p), arrays=["tas"]))["missing"].message
+
+
+@pytest.mark.parametrize("start, level", [(3, "note"), (-60, "check")])
+def test_missing_days_in_the_future_are_a_note(tmp_path, start, level):
+    # The last 10 of 20 chunks are missing; they begin `start` days from today.
+    from datetime import UTC, datetime, timedelta
+
+    p = write(tmp_path / "s")
+    first = datetime.now(UTC).date() + timedelta(days=start - 100)
+    zarr.open_group(p, mode="a", use_consolidated=False)["time"].attrs["units"] = f"days since {first}"
+    zarr.consolidate_metadata(p)
+    for i in range(10, 20):
+        chunk(p, 2, i).unlink()
+    assert found(checkup(str(p)))["missing"].level == level
+
+
+@both
+@pytest.mark.parametrize("empty", [slice(0, 130), slice(60, 190), slice(70, 200)])
+def test_gap_of_more_than_half(tmp_path, fmt, empty):
+    data = np.random.default_rng(0).normal(280, 10, (NT, 40, 40)).astype("f4")
+    data[empty] = np.nan
+    f = found(checkup(str(write(tmp_path / "s", fmt, data=data)), sample=2))
+    assert set(f) == {"long-gap"}
+    assert f"time {empty.start}..{empty.stop - 1}" in f["long-gap"].message
+    assert f["long-gap"].sample.endswith("all NaN")
+
+
+def test_place_that_is_mostly_dry_is_fine(tmp_path):
+    data = np.zeros((NT, 40, 40), "f4")
+    data[(np.arange(NT) % 40) < 10] = np.random.default_rng(0).normal(280, 10, (50, 40, 40))
+    assert not checkup(str(write(tmp_path / "s", data=data))).needs_look

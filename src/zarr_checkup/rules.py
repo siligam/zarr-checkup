@@ -148,8 +148,8 @@ def check_array(name: str, meta: Meta, sizes: dict[str, int], small: float = 0.5
         rep.add("check" if grid else "note", "empty", f"none of the {expected} {what} exist; "
                 "everything reads as the fill value")  # fmt: skip
         return rep
-    if (n := int((size == 0).sum())) > 0:
-        rep.add("check", "zero-bytes", f"{count(n, what, 'have')} a size of 0 bytes")
+    if (zero := size == 0).any():
+        rep.add("check", "zero-bytes", f"{count(int(zero.sum()), what, 'have')} a size of 0 bytes", idx[zero])
     if meta.stored and (wrong := (size > 0) & (size != meta.stored)).any():
         rep.add("check", "wrong-size", f"{count(int(wrong.sum()), what, 'have')} the wrong size: without compression "
                 f"each needs exactly {meta.stored} bytes", idx[wrong])  # fmt: skip

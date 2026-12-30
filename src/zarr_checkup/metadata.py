@@ -74,10 +74,9 @@ def _parse_meta(doc: dict, attrs: dict) -> Meta:
     codecs = [c["name"] for c in doc["codecs"]]
     shape = doc["chunk_grid"]["configuration"]["chunk_shape"]
     # These codecs keep the size, only the checksum adds 4 bytes.
-    plain = item and set(codecs) <= {"transpose", "bytes", "crc32c"}
-    stored = math.prod(shape) * item + 4 * codecs.count("crc32c") if plain else None
-    return Meta(doc["shape"], shape, item, len(codecs) > 1 or
-                "sharding_indexed" in codecs, "sharding_indexed" in codecs,
+    plain = set(codecs) <= {"transpose", "bytes", "crc32c"}
+    stored = math.prod(shape) * item + 4 * codecs.count("crc32c") if plain and item else None
+    return Meta(doc["shape"], shape, item, not plain, "sharding_indexed" in codecs,
                 enc.get("configuration", {}).get("separator", "/" if default else "."), "c" if default else "",
                 _names(doc.get("dimension_names")),
                 next((c["configuration"]["chunk_shape"] for c in doc["codecs"] if c["name"] == "sharding_indexed"),

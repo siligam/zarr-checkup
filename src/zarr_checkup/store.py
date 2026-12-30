@@ -31,7 +31,7 @@ def open_store(target: str, anon: bool = False, endpoint: str | None = None, reg
     path = u.path.strip("/")
     extra: dict[str, Any] = {"region": region} if region else {}
     if u.scheme == "https":
-        if u.netloc.endswith("amazonaws.com"):
+        if u.netloc.endswith(".amazonaws.com"):
             return from_url(target.rstrip("/"), skip_signature=True, **extra)
         bucket, _, prefix = path.partition("/")
         if u.netloc == "storage.googleapis.com":

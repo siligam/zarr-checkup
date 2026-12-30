@@ -130,7 +130,8 @@ def test_zero_bytes_and_leftover(tmp_path):
     p = write(tmp_path / "s")
     chunk(p, 2, 5).write_bytes(b"")
     chunk(p, 2, 99).write_bytes(b"x")
-    assert set(found(checkup(str(p)))) == {"zero-bytes", "outside"}
+    f = found(checkup(str(p)))
+    assert set(f) == {"zero-bytes", "outside"} and f["zero-bytes"].examples == [[5, 0, 0]]
 
 
 def test_missing_shard(tmp_path):
@@ -622,6 +623,17 @@ def test_unusable_dimension_names_are_left_out(tmp_path, fmt, dims):
     f.write_text(json.dumps(doc))
     chunk(p, fmt, 7).unlink()
     assert "dim0 70..79" in found(checkup(str(p)))["missing"].message
+
+
+@pytest.mark.parametrize("codecs, compressed", [
+    (["bytes"], False), (["bytes", "crc32c"], False), (["transpose", "bytes"], False),
+    (["bytes", "zstd"], True), (["numcodecs.pcodec"], True), (["sharding_indexed"], True),
+])  # fmt: skip
+def test_which_codecs_compress(codecs, compressed):
+    doc = {"zarr_format": 3, "shape": [10], "data_type": "float32", "chunk_key_encoding": {"name": "default"},
+           "chunk_grid": {"name": "regular", "configuration": {"chunk_shape": [5]}},
+           "codecs": [{"name": c, "configuration": {"chunk_shape": [5]}} for c in codecs]}  # fmt: skip
+    assert parse_meta(doc, {}).compressed is compressed
 
 
 def test_workers_must_be_positive(tmp_path):

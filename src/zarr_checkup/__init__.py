@@ -21,7 +21,10 @@ MIN_COMPARE = 10  # chunks needed at one position before sizes are compared
 MIN_RAW = 10_000  # bytes; the size of smaller chunks says nothing
 CONSTANT = 0.01  # stored/raw size below this: the chunk is probably one repeated value
 SEASON = 15 / 365.25  # years; chunks this close in the calendar are "the same season"
+PART = 5000  # chunks; larger arrays are listed in several parts at the same time
+MAX_PARTS = 64
 MAX_EXAMPLES = 100  # positions kept per finding
+SPACE = {"x", "y", "z", "lat", "lon", "latitude", "longitude", "rlat", "rlon", "level", "lev", "plev", "cell", "nlat", "nlon"}
 MAX_READ = 256e6  # bytes; of larger (sharded) pieces only one inner chunk is read
 
 
@@ -247,6 +250,8 @@ def check_array(name: str, meta: Meta, sizes: dict[str, int], small: float = 0.5
 
     # The axis along which gaps are described: time if there is one, else the one with the most chunks.
     main = dims.index("time") if "time" in dims else int(np.argmax(grid))
+    # Without a time axis the sizes compare places with each other; a quiet place is no reason to worry.
+    in_space = dims[main].lower() in SPACE or dims[main].startswith("projection_")
     step = idx[:, main]
     other_grid = [g for i, g in enumerate(grid) if i != main]
     if other_grid:
@@ -305,7 +310,7 @@ def check_array(name: str, meta: Meta, sizes: dict[str, int], small: float = 0.5
     if year is not None and len(year) == meta.shape[main]:
         every_year = flat & seasonal(low, g, t, year, meta.chunks[main], len(used), grid[main])
     if (hit := low & flat & ~every_year).any():
-        rep.add("check", "small", f"{int(hit.sum())} {what} are nearly empty compared with others at their "
+        rep.add("note" if in_space else "check", "small", f"{int(hit.sum())} {what} are nearly empty compared with others at their "
                 f"position, probably one repeated value: {where(t[hit], main)}", at[hit])  # fmt: skip
     if every_year.any():
         rep.add("note", "seasonal", f"{int(every_year.sum())} {what} are nearly empty, but so are those of the same "
@@ -320,52 +325,109 @@ def _join(*parts: str) -> str:
     return "/".join(p for p in parts if p)
 
 
+def _cuts(meta: Meta, parts: int) -> list[str]:
+    """Chunk keys that split the sorted listing of an array into about equal parts."""
+    grid = [math.ceil(s / c) if c else 0 for s, c in zip(meta.shape, meta.chunks)]
+    total = math.prod(grid)
+    if parts < 2 or total < 2:
+        return []
+    pick = np.unique(np.linspace(0, total - 1, min(total, 100 * parts)).astype(np.int64))
+    keys = sorted(meta.sep.join(([meta.lead] if meta.lead else []) + [str(i) for i in pos])
+                  for pos in zip(*(x.tolist() for x in np.unravel_index(pick, grid))))  # fmt: skip
+    return sorted({keys[i * len(keys) // parts] for i in range(1, parts)})
+
+
+def _list_part(store, name: str, after: str | None, until: str | None) -> dict[str, int]:
+    """{key: size} of an array's objects with after < key <= until. S3 and GCS list in sorted order."""
+    cut, out = len(name) + 1 if name else 0, {}
+    for page in obstore.list(store, name or None, offset=_join(name, after) if after else None, chunk_size=1000):
+        for o in page:
+            key = o["path"][cut:]
+            if until is not None and key > until:
+                return out
+            out[key] = o["size"]
+    return out
+
+
+def _known_arrays(store, root_files) -> set[str]:
+    """Names of the arrays in the consolidated metadata, so that their folders need not be looked through."""
+    try:
+        if ".zmetadata" in root_files:
+            doc = json.loads(bytes(obstore.get(store, ".zmetadata").bytes()))["metadata"]
+            return {k[: -len("/.zarray")] for k in doc if k.endswith("/.zarray")}
+        if "zarr.json" in root_files:
+            doc = json.loads(bytes(obstore.get(store, "zarr.json").bytes())).get("consolidated_metadata") or {}
+            return {k for k, m in doc.get("metadata", {}).items() if m["node_type"] == "array"}
+    except (KeyError, ValueError, AttributeError, TypeError):
+        pass  # damaged consolidated metadata: look through the folders
+    return set()
+
+
 def _walk(store, pool, only: set[str] | None):
     """Find the arrays. Returns {name: (metadata document, attributes, {key: size})} and the root's file names."""
-    arrays, root_files = {}, set()
+    documents, root_files, known = {}, set(), set()
+
+    def get(path):
+        try:
+            return json.loads(bytes(obstore.get(store, path).bytes()))
+        except (obstore.exceptions.NotFoundError, FileNotFoundError):
+            return None
+
+    def load(name, doc):
+        d = get(_join(name, doc))
+        if d is None or (doc == "zarr.json" and d["node_type"] == "group"):
+            return None
+        attrs = (get(_join(name, ".zattrs")) if doc == ".zarray" else d.get("attributes")) or {}
+        return d, attrs
+
     level = [("", 0)]
     while level:
-        listings = list(pool.map(lambda x: obstore.list_with_delimiter(store, x[0] or None), level))
+        # Arrays named in the consolidated metadata are read directly; what is not there after all is looked through.
+        direct = [x for x in level if x[0] in known]
+        kinds = [".zarray" if ".zmetadata" in root_files else "zarr.json"] * len(direct)
+        look = [x for x in level if x[0] not in known]
+        for x, got in zip(direct, pool.map(load, [x[0] for x in direct], kinds)):
+            if got:
+                documents[x[0]] = got
+            else:
+                look.append(x)
+        listings = list(pool.map(lambda x: obstore.list_with_delimiter(store, x[0] or None), look))
         following, found = [], []
-        for (name, loose), res in zip(level, listings):
+        for (name, loose), res in zip(look, listings):
             cut = len(name) + 1 if name else 0
-            files = {o["path"][cut:]: o["size"] for o in res["objects"]}
+            files = {o["path"][cut:] for o in res["objects"]}
             if not name:
-                root_files = set(files)
-            doc = None
-            if ".zarray" in files:
-                doc = ".zarray"
-            elif "zarr.json" in files:
-                doc = "zarr.json"
+                root_files = files
+                known = _known_arrays(store, files)
+            doc = ".zarray" if ".zarray" in files else "zarr.json" if "zarr.json" in files else None
             if doc:
-                found.append((name, doc, files, bool(res["common_prefixes"])))
+                found.append((name, doc))
             # Folders without Zarr metadata are followed one level only, so a wrong address ends quickly.
-            loose = 0 if files.keys() & META else loose + 1
+            loose = 0 if files & META else loose + 1
             if doc != ".zarray" and loose < 2:
                 following += [(p, loose) for p in res["common_prefixes"]]
+        for (name, _), got in zip(found, pool.map(lambda x: load(*x), found)):
+            if got:
+                documents[name] = got
+        level = [(p, n) for p, n in following
+                 if not any(s == "" or p == s or p.startswith(s + "/") for s in documents)]  # fmt: skip
 
-        def load(item):
-            name, doc, files, nested = item
-            d = json.loads(bytes(obstore.get(store, _join(name, doc)).bytes()))
-            if doc == "zarr.json" and d["node_type"] == "group":
-                return None
-            if only and name not in only:
-                return name, None
-            attrs = d.get("attributes") or {}
-            if ".zattrs" in files:
-                attrs = json.loads(bytes(obstore.get(store, _join(name, ".zattrs")).bytes()))
-            if nested:
-                cut = len(name) + 1 if name else 0
-                prefix = name or None
-                files = {o["path"][cut:]: o["size"] for page in obstore.list(store, prefix) for o in page}
-            return name, (d, attrs, files)
-
-        stop = []
-        for item in filter(None, pool.map(load, found)):
-            stop.append(item[0])
-            if item[1]:
-                arrays[item[0]] = item[1]
-        level = [(p, n) for p, n in following if not any(s == "" or p == s or p.startswith(s + "/") for s in stop)]
+    if only:
+        documents = {n: d for n, d in documents.items() if n in only}
+    jobs = []
+    for name, (doc, attrs) in documents.items():
+        cuts = []
+        if not isinstance(store, LocalStore):  # a local folder is not listed in sorted order
+            try:
+                meta = parse_meta(doc, attrs)
+                count = math.prod(math.ceil(s / c) if c else 0 for s, c in zip(meta.shape, meta.chunks))
+                cuts = _cuts(meta, min(count // PART, MAX_PARTS))
+            except (CheckupError, KeyError):
+                pass
+        jobs += [(name, a, b) for a, b in zip([None, *cuts], [*cuts, None])]
+    arrays = {name: (doc, attrs, {}) for name, (doc, attrs) in documents.items()}
+    for (name, _, _), part in zip(jobs, pool.map(lambda j: _list_part(store, *j), jobs)):
+        arrays[name][2].update(part)
     return arrays, root_files
 
 

@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 import zarr
 
-from zarr_checkup import checkup, classify, main, ranges
+from zarr_checkup import _cuts, _list_part, checkup, classify, main, parse_meta, ranges
 
 NT, CT = 200, 10  # 20 chunks in time
 
@@ -273,3 +273,62 @@ def test_long_gap_over_all_seasons_is_still_found(tmp_path):
     f = found(checkup(str(write(tmp_path / "s", nt=YEARS, data=data))))
     assert set(f) == {"small"}
     assert "time 400..999" in f["small"].message
+
+
+@both
+def test_listing_in_parts_is_complete(tmp_path, fmt, monkeypatch):
+    # The memory store lists in sorted order, like S3 and GCS.
+    import obstore
+    from obstore.store import MemoryStore
+
+    import zarr_checkup
+
+    p = write(tmp_path / "s", fmt, chunks=(1, 20, 20))
+    store = MemoryStore()
+    for f in p.rglob("*"):
+        if f.is_file():
+            obstore.put(store, str(f.relative_to(p)), f.read_bytes())
+    whole = _list_part(store, "tas", None, None)
+    assert len([k for k in whole if "zar" not in k and k != ".zattrs"]) == 800
+    doc = json.loads((p / "tas" / (".zarray" if fmt == 2 else "zarr.json")).read_text())
+    cuts = _cuts(parse_meta(doc, {}), 7)
+    assert len(cuts) == 6
+    parts = [_list_part(store, "tas", a, b) for a, b in zip([None, *cuts], [*cuts, None])]
+    assert sum(map(len, parts)) == len(whole)
+    assert {k: v for x in parts for k, v in x.items()} == whole
+    assert max(map(len, parts)) < 200
+
+    monkeypatch.setattr(zarr_checkup, "PART", 100)
+    monkeypatch.setattr(zarr_checkup, "open_store", lambda *a, **k: store)
+    r = checkup("memory")
+    assert {a.name: (a.present, a.expected) for a in r.arrays} == {"tas": (800, 800), "time": (1, 1)}
+
+
+@both
+def test_array_missing_from_consolidated_metadata_is_still_found(tmp_path, fmt):
+    p = write(tmp_path / "s", fmt)
+    if fmt == 3:
+        zarr.consolidate_metadata(p)
+    late = zarr.open_group(p, mode="a", use_consolidated=False).create_array("late", shape=(4,), chunks=(2,), dtype="f4")
+    late[:] = 1
+    assert {a.name for a in checkup(str(p)).arrays} == {"tas", "time", "late"}
+
+
+def test_array_gone_but_still_in_consolidated_metadata(tmp_path):
+    import shutil
+
+    p = write(tmp_path / "s")
+    shutil.rmtree(p / "tas")
+    assert {a.name for a in checkup(str(p)).arrays} == {"time"}
+
+
+def test_quiet_places_without_time_are_a_note(tmp_path):
+    p = tmp_path / "s"
+    data = np.random.default_rng(0).normal(280, 10, (800, 800)).astype("f4")
+    data[:200, :200] = 0
+    a = zarr.open_group(p, mode="w", zarr_format=3).create_array(
+        "rain", shape=data.shape, chunks=(100, 40), dtype="f4", dimension_names=("y", "x"), fill_value=np.nan)  # fmt: skip
+    a[:] = data
+    r = checkup(str(p))
+    assert found(r, "rain")["small"].level == "note"
+    assert not r.needs_look

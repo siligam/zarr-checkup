@@ -719,3 +719,13 @@ def test_a_crash_has_its_own_exit_code(tmp_path, capsys, monkeypatch):
     assert main([str(tmp_path)]) == 3
     out = capsys.readouterr()
     assert not out.out and "planted" in out.err and "unexpected error" in out.err
+
+
+def test_known_limits_of_damaged_and_uncompressed_chunks(tmp_path):
+    """Not wanted, but documented in docs/rules.md: change both together."""
+    p = write(tmp_path / "damaged", 3)
+    raw = bytearray(chunk(p, 3, 5).read_bytes())
+    raw[500:600] = b"x" * 100
+    chunk(p, 3, 5).write_bytes(raw)
+    q = write(tmp_path / "raw", 3, data=np.full((NT, 40, 40), np.nan, "f4"), compressors=None)
+    assert not any(a.findings for s in (p, q) for a in checkup(str(s), sample=3).arrays)

@@ -77,6 +77,11 @@ least 50 chunks.
 
 **Faults that stay hidden**
 - Wrong but varied values.
+- A damaged chunk that still has a normal size. `--sample` does not find it either: it reads only chunks that already
+  have a finding. A chunk that was cut short is at first only a NOTE (`smaller` or `dip`), or nothing if little is
+  missing; with `--sample` the NOTE becomes a CHECK, because reading fails.
+- In arrays without compression, everything about values: chunks of only NaN are as large as all others. Only a wrong
+  size is found (`wrong-size`).
 - One bad time step in a larger chunk, if the chunk gets less than 5 % smaller. A fault at every start or end of a
   month shows earlier, but not in every variable: rain and snow vary too much.
 - Three or more bad steps in a row, if they are only a little smaller: they hide each other from the comparison with

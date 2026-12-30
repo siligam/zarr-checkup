@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import re
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -19,6 +20,10 @@ MIN_RAW = 10_000  # bytes; the size of smaller chunks says nothing
 CONSTANT = 0.01  # stored/raw size below this: the chunk is probably one repeated value
 DIP = 0.05  # a single step must be this much smaller than its neighbours to be mentioned
 SPACE = {"x", "y", "z", "lat", "lon", "latitude", "longitude", "rlat", "rlon", "level", "lev", "plev", "cell", "nlat", "nlon"}
+# Dimensions that count separate fields. Land can't explain that a whole one is missing.
+LAYER = re.compile(
+    r"^(o?lev|plev|depth|height|pressure|isobar|soil|layer|ens|realiz|init|scenario|model$|number$|step$)"
+    r"|member|lead|prediction_timedelta|_level$|_layer$", re.IGNORECASE)  # fmt: skip
 
 
 def ranges(numbers) -> list[tuple[int, int]]:
@@ -50,14 +55,22 @@ class Layout:
     dims: list[str]
     grid: list[int]
     main: int  # number of that axis
-    chunk: int  # its chunk length
-    length: int
+    chunks: list[int]
+    shape: list[int]
     what: str  # "chunks" or "shards"
     coord_of: Callable | None = None
 
     @property
     def dim(self) -> str:
         return self.dims[self.main]
+
+    @property
+    def chunk(self) -> int:
+        return self.chunks[self.main]
+
+    @property
+    def length(self) -> int:
+        return self.shape[self.main]
 
     @property
     def steps(self) -> int:
@@ -133,7 +146,7 @@ def check_array(name: str, meta: Meta, sizes: dict[str, int], small: float = 0.5
 
     dims = meta.dims if meta.dims and len(meta.dims) == len(grid) else [f"dim{i}" for i in range(len(grid))]
     main = main_axis(dims, grid)
-    layout = Layout(dims, grid, main, meta.chunks[main], meta.shape[main], what, coord_of)
+    layout = Layout(dims, grid, main, meta.chunks, meta.shape, what, coord_of)
     step = idx[:, main]
     other_grid = [g for i, g in enumerate(grid) if i != main]
     if other_grid:
@@ -141,7 +154,8 @@ def check_array(name: str, meta: Meta, sizes: dict[str, int], small: float = 0.5
     else:
         place = np.zeros(len(idx), dtype=np.int64)
     used, group = np.unique(place, return_inverse=True)
-    check_missing(rep, layout, step, len(used), math.prod(other_grid))
+    places = check_layers(rep, layout, idx)
+    check_missing(rep, layout, step, len(used), places)
 
     # Coordinates compress very well, and short chunks at the edge hold less data in some layouts.
     if not meta.compressed or not meta.itemsize or (len(dims) == 1 and dims[0] == name.rsplit("/", 1)[-1]):
@@ -157,6 +171,20 @@ def check_array(name: str, meta: Meta, sizes: dict[str, int], small: float = 0.5
     check_nearly_empty(rep, layout, chunks, compared, small)
     check_neighbours(rep, layout, chunks, compared)
     return rep
+
+
+def check_layers(rep: ArrayReport, layout: Layout, idx) -> int:
+    """Members, levels or forecast steps without a single chunk. Returns the number of places in the others."""
+    places = 1
+    for axis, (dim, n) in enumerate(zip(layout.dims, layout.grid)):
+        if axis == layout.main:
+            continue
+        lost = np.setdiff1d(np.arange(n), idx[:, axis]) if LAYER.search(dim) else []
+        if len(lost):
+            text = describe(lost, layout.chunks[axis], layout.shape[axis], dim, None)
+            rep.add("check", "layer", f"there are no {layout.what} at all for {text}")
+        places *= n - len(lost)
+    return places
 
 
 def check_missing(rep: ArrayReport, layout: Layout, step, used: int, places: int) -> None:

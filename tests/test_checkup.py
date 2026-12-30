@@ -9,7 +9,7 @@ import zarr
 from zarr_checkup import checkup
 from zarr_checkup.cli import main
 from zarr_checkup.metadata import item_size, main_axis, parse_meta
-from zarr_checkup.rules import MIN_RAW, ranges
+from zarr_checkup.rules import LAYER, MIN_RAW, ranges
 from zarr_checkup.sample import classify, fill_values
 from zarr_checkup.store import _cuts, _list_part
 from zarr_checkup.timeaxis import beside
@@ -620,3 +620,33 @@ def test_bad_arguments(tmp_path, capsys, args):
 def test_address_that_cannot_be_opened(capsys, args):
     assert main(args) == 2
     assert "can't open" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("dim, kind", [("member", "layer"), ("plev", "layer"), ("lat", "never-written")])
+def test_a_whole_member_or_level_is_missing(tmp_path, dim, kind):
+    p = tmp_path / "s"
+    a = zarr.open_group(p, mode="w", zarr_format=3).create_array(
+        "tas", shape=(20, 6, 40), chunks=(1, 1, 20), dtype="f4", dimension_names=("time", dim, "lon"))  # fmt: skip
+    a[:, :4] = np.random.default_rng(0).normal(size=(20, 4, 40))
+    r = checkup(str(p))
+    assert list(found(r)) == [kind] and r.needs_look == (kind == "layer")
+    if kind == "layer":
+        assert found(r)[kind].message.endswith(f"{dim} 4..5")
+
+
+def test_land_next_to_a_missing_level(tmp_path):
+    p = tmp_path / "s"
+    a = zarr.open_group(p, mode="w", zarr_format=3).create_array(
+        "so", shape=(20, 5, 40), chunks=(1, 1, 20), dtype="f4", dimension_names=("time", "depth", "x"))  # fmt: skip
+    a[:, :4] = np.random.default_rng(0).normal(size=(20, 4, 40))
+    a[:, 0, :20] = 0
+    f = found(checkup(str(p)), "so")
+    assert set(f) == {"layer", "never-written"} and f["never-written"].message.startswith("1 of 8 positions")
+
+
+def test_layer_names():
+    for dim in ("ensemble_member", "member_id", "number", "realization", "lead_time", "prediction_timedelta", "level",
+                "lev", "plev", "olevel", "deptht", "isobaricInhPa", "pressure_level", "soil_layer"):  # fmt: skip
+        assert LAYER.search(dim), dim
+    for dim in ("time", "lat", "longitude", "x", "y", "ncells", "nlat", "i", "j", "station", "density", "dim0"):
+        assert not LAYER.search(dim), dim

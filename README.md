@@ -19,6 +19,7 @@ chunks can be intended (Zarr may skip chunks that hold only the fill value).
 | small | CHECK | some chunks are nearly empty, others at the same position are not (NOTE without a time axis) |
 | long-gap | CHECK | more than half of the chunks at a position are nearly empty, in one stretch |
 | month-edge | CHECK | the chunks with the first (or last) time step of each month are a little smaller than their neighbours |
+| layer | CHECK | a whole member, level or forecast step has no chunks at all (recognized by the name of the dimension) |
 | gone | CHECK | arrays that are in the consolidated metadata, but not in the store |
 | damaged, skipped | CHECK | metadata that can't be read; an array that was not checked, for example because of uneven chunks |
 | zero-bytes, outside | CHECK | broken objects; objects left over from a resize |

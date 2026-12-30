@@ -1,0 +1,54 @@
+"""The checkup of a whole store."""
+
+from __future__ import annotations
+
+import time
+from concurrent.futures import ThreadPoolExecutor
+
+import obstore
+
+from .metadata import META, parse_meta
+from .report import ArrayReport, CheckupError, Finding, Report
+from .rules import check_array
+from .sample import read_samples
+from .store import _coordinates, _walk, open_store
+
+
+def checkup(target: str, *, arrays: list[str] | None = None, small: float = 0.5, workers: int = 16,
+            sample: int = 0, **store_args) -> Report:  # fmt: skip
+    """Check the store at `target` (folder, s3://, gs:// or https:// address of an S3/GCS bucket).
+
+    With `sample`, up to that many chunks of each finding about sizes are read to see what they hold.
+    """
+    begin = time.monotonic()
+    store = open_store(target, **store_args)
+    with ThreadPoolExecutor(workers) as pool:
+        try:
+            found, root_files = _walk(store, pool, set(arrays) if arrays else None)
+        except (obstore.exceptions.BaseError, OSError) as e:
+            raise CheckupError(f"can't list {target}: {str(e).splitlines()[0][:300]}") from e
+    if arrays and (unknown := set(arrays) - set(found)):
+        raise CheckupError(f"no such array: {', '.join(sorted(unknown))}")
+    if not found and not root_files & META:
+        raise CheckupError(f"no Zarr metadata at {target}")
+    report = Report(target, sum(len(f) for _, _, f in found.values()), 0.0, [])
+    if not found:
+        report.findings.append(Finding("check", "no-arrays", "the store has no arrays"))
+    elif ".zgroup" in root_files and ".zmetadata" not in root_files:
+        report.findings.append(Finding("check", "not-consolidated", "no .zmetadata: over https the store may "
+                               "open as an empty dataset"))  # fmt: skip
+    coord_of = _coordinates(store)
+    for name, (doc, attrs, files) in sorted(found.items()):
+        group = name.rpartition("/")[0]
+        try:
+            meta = parse_meta(doc, attrs)
+            rep = check_array(name, meta, files, small, lambda dim, g=group: coord_of(g, dim))
+        except (CheckupError, KeyError) as e:
+            rep = ArrayReport(name or "/", doc.get("shape", []), [], 0, 0)
+            rep.add("note", "skipped", f"not checked: {e}")
+        report.arrays.append(rep)
+    if sample:
+        with ThreadPoolExecutor(4) as pool:
+            read_samples(store, found, report.arrays, sample, pool)
+    report.seconds = round(time.monotonic() - begin, 1)
+    return report

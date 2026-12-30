@@ -6,7 +6,13 @@ import numpy as np
 import pytest
 import zarr
 
-from zarr_checkup import MIN_RAW, _cuts, _list_part, beside, checkup, classify, main, parse_meta, ranges
+from zarr_checkup import checkup
+from zarr_checkup.cli import main
+from zarr_checkup.metadata import parse_meta
+from zarr_checkup.rules import MIN_RAW, ranges
+from zarr_checkup.sample import classify
+from zarr_checkup.store import _cuts, _list_part
+from zarr_checkup.timeaxis import beside
 
 NT, CT = 200, 10  # 20 chunks in time
 
@@ -229,7 +235,7 @@ def test_sample_of_shards(tmp_path):
 
 
 def test_sample_of_large_shards_reads_an_inner_chunk(tmp_path, monkeypatch):
-    monkeypatch.setattr("zarr_checkup.MAX_READ", 5 * 1600 * 4)
+    monkeypatch.setattr("zarr_checkup.sample.MAX_READ", 5 * 1600 * 4)
     data = np.random.default_rng(0).normal(280, 10, (NT, 40, 40)).astype("f4")
     data[50:60] = np.nan
     p = write(tmp_path / "s", 3, data=data, chunks=(5, 40, 40), shards=(CT, 40, 40))
@@ -281,8 +287,6 @@ def test_listing_in_parts_is_complete(tmp_path, fmt, monkeypatch):
     import obstore
     from obstore.store import MemoryStore
 
-    import zarr_checkup
-
     p = write(tmp_path / "s", fmt, chunks=(1, 20, 20))
     store = MemoryStore()
     for f in p.rglob("*"):
@@ -298,8 +302,8 @@ def test_listing_in_parts_is_complete(tmp_path, fmt, monkeypatch):
     assert {k: v for x in parts for k, v in x.items()} == whole
     assert max(map(len, parts)) < 200
 
-    monkeypatch.setattr(zarr_checkup, "PART", 100)
-    monkeypatch.setattr(zarr_checkup, "open_store", lambda *a, **k: store)
+    monkeypatch.setattr("zarr_checkup.store.PART", 100)
+    monkeypatch.setattr("zarr_checkup.core.open_store", lambda *a, **k: store)
     r = checkup("memory")
     assert {a.name: (a.present, a.expected) for a in r.arrays} == {"tas": (800, 800), "time": (1, 1)}
 

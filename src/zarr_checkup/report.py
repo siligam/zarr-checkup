@@ -1,0 +1,73 @@
+"""What a checkup returns: findings per array and for the whole store, and their text form."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+
+import numpy as np
+
+MAX_EXAMPLES = 100  # positions kept per finding
+
+
+class CheckupError(Exception):
+    """The store can't be checked."""
+
+
+@dataclass
+class Finding:
+    level: str  # "check": a person should look; "note": usually fine
+    kind: str
+    message: str
+    examples: list[list[int]] = field(default_factory=list)  # chunk positions, spread over the finding
+    sample: str | None = None  # what reading the examples showed
+
+
+@dataclass
+class ArrayReport:
+    name: str
+    shape: list[int]
+    chunks: list[int]
+    expected: int
+    present: int
+    sharded: bool = False
+    findings: list[Finding] = field(default_factory=list)
+
+    def add(self, level, kind, message, idx=()):
+        pick = np.unique(np.linspace(0, len(idx) - 1, min(len(idx), MAX_EXAMPLES)).astype(int)) if len(idx) else []
+        self.findings.append(Finding(level, kind, message, [idx[i].tolist() for i in pick]))
+
+
+@dataclass
+class Report:
+    store: str
+    objects: int
+    seconds: float
+    arrays: list[ArrayReport]
+    findings: list[Finding] = field(default_factory=list)
+
+    @property
+    def needs_look(self) -> bool:
+        every = self.findings + [f for a in self.arrays for f in a.findings]
+        return any(f.level == "check" for f in every)
+
+
+def to_text(report: Report, verbose: bool = False) -> str:
+    lines = [report.store, f"{len(report.arrays)} arrays, {report.objects} objects, {report.seconds} s", ""]
+    lines += [f"  {f.level.upper():5} {f.message}" for f in report.findings]
+    clean, same = 0, {}
+    for a in report.arrays:
+        if a.findings or verbose:
+            head = f"{a.present}/{a.expected} {'shards' if a.sharded else 'chunks'}"
+            body = tuple(f"  {f.level.upper():5} {f.message}" + (f"\n        -> {f.sample}" if f.sample else "")
+                         for f in a.findings)  # fmt: skip
+            same.setdefault((head, body), []).append(a.name)
+        else:
+            clean += 1
+    for (head, body), names in same.items():
+        lines += [f"{', '.join(names)}  {head}", *body]
+    if clean:
+        lines.append(f"{clean} arrays: nothing unusual")
+    if any(a.sharded for a in report.arrays):
+        lines.append("Sharded arrays: only whole shards were checked, not the chunks inside them.")
+    lines += ["", "Worth a look (CHECK), a person has to decide." if report.needs_look else "Nothing to look at."]
+    return "\n".join(lines)

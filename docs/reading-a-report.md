@@ -53,6 +53,7 @@ the [known limits](rules.md#known-limits).
 ## In a script
 
 The exit code is 1 as soon as there is a CHECK, and 2 if the store could not be checked. NOTEs alone give 0.
+3 means an unexpected error in `zarr-checkup` itself: the store was not checked.
 
     zarr-checkup example.zarr --json > report.json
 

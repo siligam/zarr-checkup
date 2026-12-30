@@ -10,6 +10,7 @@ import numpy as np
 from .report import CheckupError
 
 META = {".zarray", ".zgroup", ".zattrs", ".zmetadata", "zarr.json"}
+LARGEST = 2**63 - 1  # stands for every larger chunk number, all of them are outside the shape
 
 
 @dataclass
@@ -94,8 +95,8 @@ def parse_keys(sizes: dict[str, int], meta: Meta) -> tuple[np.ndarray, np.ndarra
             parts = parts[1:] if parts[0] == meta.lead else ["?"]
         elif ndim == 0:
             parts = [] if key == "0" else ["?"]
-        if len(parts) == ndim and all(p.isdecimal() for p in parts):
-            idx.append([int(p) for p in parts])
+        if len(parts) == ndim and all(p.isascii() and p.isdecimal() for p in parts):
+            idx.append([min(int(p), LARGEST) for p in parts])
             size.append(n)
         else:
             other += 1

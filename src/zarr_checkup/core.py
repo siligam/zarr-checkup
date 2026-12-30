@@ -42,7 +42,7 @@ def checkup(target: str, *, arrays: list[str] | None = None, small: float = 0.5,
             raise CheckupError(f"can't list {target}: {first_line(e)}") from e
     if arrays and (unknown := set(arrays) - set(found) - set(damaged) - gone):
         raise CheckupError(f"no such array: {', '.join(sorted(unknown))}")
-    if not found and not root_files & META:
+    if not found and not damaged and not root_files & META:
         raise CheckupError(f"no Zarr metadata at {target}")
     report = Report(target, sum(len(f) for _, _, f in found.values()), 0.0, [])
     for name, reason in sorted(damaged.items()):

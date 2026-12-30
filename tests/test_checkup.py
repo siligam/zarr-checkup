@@ -536,3 +536,12 @@ def test_main_axis():
     assert main_axis(["y", "time"], [99, 2]) == 1
     assert main_axis(["init_time", "lead_time", "x"], [2, 50, 99]) == 0
     assert main_axis(["y", "x"], [3, 9]) == 1
+
+
+def test_gap_inside_a_projection_of_the_future(tmp_path):
+    p = write(tmp_path / "s")
+    zarr.open_array(p / "time", mode="r+").attrs["units"] = "days since 2090-01-01"
+    zarr.consolidate_metadata(p)
+    chunk(p, 2, 10).unlink()
+    f = found(checkup(str(p)))["missing"]
+    assert f.level == "check" and "future" not in f.message and "2090-04-11" in f.message

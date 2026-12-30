@@ -170,11 +170,12 @@ def check_missing(rep: ArrayReport, layout: Layout, step, used: int, places: int
         return
     total = used * layout.steps
     whole, part = np.flatnonzero(absent == used), np.flatnonzero((absent > 0) & (absent < used))
-    # Some stores reserve space for days to come.
+    # Some stores reserve space for days to come: then nothing is there after the first missing step.
     when = layout.coord
-    start = int(np.flatnonzero(absent)[0]) * layout.chunk
+    first = int(np.flatnonzero(absent)[0])
+    start = first * layout.chunk
     today = datetime.now(UTC).strftime("%Y-%m-%d")
-    ahead = when is not None and start < len(when) and when[start][:10] > today
+    ahead = when is not None and start < len(when) and when[start][:10] > today and (absent[first + 1 :] == used).all()
     bits = [layout.where(whole)] if len(whole) else []
     if len(part):
         bits.append("partly: " + layout.where(part))

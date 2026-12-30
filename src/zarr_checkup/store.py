@@ -90,7 +90,7 @@ def _known_arrays(store, root_files) -> set[str]:
     return set()
 
 
-def _walk(store, pool, only: set[str] | None):
+def find_arrays(store, pool, only: set[str] | None):
     """Find the arrays. Returns {name: (metadata document, attributes, {key: size})} and the root's file names."""
     documents, root_files, known = {}, set(), set()
 
@@ -158,7 +158,7 @@ def _walk(store, pool, only: set[str] | None):
     return arrays, root_files
 
 
-def _coordinates(store):
+def coordinates(store):
     """A function that returns a dimension's coordinate as text (reads that one small array), or None."""
     import cftime
     import zarr

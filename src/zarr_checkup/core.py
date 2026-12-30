@@ -11,7 +11,7 @@ from .metadata import META, parse_meta
 from .report import ArrayReport, CheckupError, Finding, Report
 from .rules import check_array
 from .sample import read_samples
-from .store import _coordinates, _walk, open_store
+from .store import coordinates, find_arrays, open_store
 
 
 def checkup(target: str, *, arrays: list[str] | None = None, small: float = 0.5, workers: int = 16,
@@ -24,7 +24,7 @@ def checkup(target: str, *, arrays: list[str] | None = None, small: float = 0.5,
     store = open_store(target, **store_args)
     with ThreadPoolExecutor(workers) as pool:
         try:
-            found, root_files = _walk(store, pool, set(arrays) if arrays else None)
+            found, root_files = find_arrays(store, pool, set(arrays) if arrays else None)
         except (obstore.exceptions.BaseError, OSError) as e:
             raise CheckupError(f"can't list {target}: {str(e).splitlines()[0][:300]}") from e
     if arrays and (unknown := set(arrays) - set(found)):
@@ -37,7 +37,7 @@ def checkup(target: str, *, arrays: list[str] | None = None, small: float = 0.5,
     elif ".zgroup" in root_files and ".zmetadata" not in root_files:
         report.findings.append(Finding("check", "not-consolidated", "no .zmetadata: over https the store may "
                                "open as an empty dataset"))  # fmt: skip
-    coord_of = _coordinates(store)
+    coord_of = coordinates(store)
     for name, (doc, attrs, files) in sorted(found.items()):
         group = name.rpartition("/")[0]
         try:

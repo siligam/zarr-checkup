@@ -25,6 +25,9 @@ CONSTANT = 0.01  # stored/raw size below this: the chunk is probably one repeate
 SEASON = 15 / 365.25  # years; chunks this close in the calendar are "the same season"
 PART = 5000  # chunks; larger arrays are listed in several parts at the same time
 MAX_PARTS = 64
+DIP = 0.05  # a single step must be this much smaller than its neighbours to be mentioned
+MONTH_DIP = 0.001  # the same for all month starts together, where chance evens out
+MIN_MONTHS = 6
 MAX_EXAMPLES = 100  # positions kept per finding
 SPACE = {"x", "y", "z", "lat", "lon", "latitude", "longitude", "rlat", "rlon", "level", "lev", "plev", "cell", "nlat", "nlon"}
 MAX_READ = 256e6  # bytes; of larger (sharded) pieces only one inner chunk is read
@@ -218,6 +221,86 @@ def seasonal(low, group, step, year, chunk: int, places: int, steps: int) -> np.
     return out
 
 
+def main_axis(dims: list[str], grid: list[int]) -> int:
+    """The axis along which gaps are described: time if there is one, else the one with the most chunks."""
+    return dims.index("time") if "time" in dims else int(np.argmax(grid))
+
+
+def _middle(x: np.ndarray, least: int = 1) -> np.ndarray:
+    """Median of each column without NaN; NaN where fewer than `least` values are left."""
+    x = np.sort(x, axis=0)  # NaN goes last
+    n, col = (~np.isnan(x)).sum(axis=0), np.arange(x.shape[1])
+    out = (x[np.maximum(n - 1, 0) // 2, col] + x[np.minimum(n // 2, len(x) - 1), col]) / 2
+    return np.where(n >= least, out, np.nan)
+
+
+def beside(size, group, step, places: int, steps: int) -> np.ndarray:
+    """log(size / expected size) of each step, all places together. Expected: median of the two steps before and after.
+
+    `group` must be sorted."""
+    top, bottom = np.zeros(steps), np.zeros(steps)
+    batch = max(1, 1_000_000 // steps)  # places at a time, to keep the memory small
+    for low in range(0, places, batch):
+        part = slice(*np.searchsorted(group, [low, low + batch]))
+        table = np.full((min(batch, places - low), steps + 4), np.nan)
+        table[group[part] - low, step[part] + 2] = size[part]
+        near = np.stack([table[:, 2 + lag : 2 + lag + steps].ravel() for lag in (-2, -1, 1, 2)])
+        expected, have = _middle(near, 2).reshape(-1, steps), table[:, 2:-2]
+        known = ~np.isnan(have) & ~np.isnan(expected)
+        top += np.where(known, have, 0).sum(axis=0)
+        bottom += np.where(known, expected, 0).sum(axis=0)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        return np.where(bottom > 0, np.log(top / bottom), np.nan)
+
+
+def month_edges(dates, chunk: int, steps: int) -> list[tuple[str, np.ndarray]]:
+    """Which steps hold the first, and which the last, time stamp of a month. Empty if the chunks are too long."""
+    month = np.array([d[:7] for d in dates])
+    new = np.flatnonzero(month[1:] != month[:-1]) + 1
+    out = []
+    start = [0] if dates[0][8:10] == "01" else []
+    for word, at in (("first", np.r_[start, new].astype(int)), ("last", new - 1)):
+        mask = np.zeros(steps, dtype=bool)
+        mask[at // chunk] = True
+        if mask.sum() >= MIN_MONTHS and mask.mean() < 0.5 and not (out and (mask == out[0][1]).all()):
+            out.append((word, mask))
+    return out
+
+
+def dip_at(change, mask, clock) -> tuple[float, np.ndarray, int] | None:
+    """Are the steps in `mask` smaller as a group? Returns (typical log change, the smaller steps, how many).
+
+    Every step is compared with the other steps at the same time of day, so a daily cycle does not count."""
+    x, rest = change.copy(), ~mask & ~np.isnan(change)
+    for c in np.unique(clock):
+        same = clock == c
+        x[same] -= np.median(change[same & rest]) if (same & rest).sum() >= 5 else np.nan
+    inside, others = x[mask & ~np.isnan(x)], x[rest & ~np.isnan(x)]
+    if len(inside) < MIN_MONTHS or len(others) < 20:
+        return None
+    typical = np.median(inside)
+    noise = 1.2533 * 1.4826 * np.median(np.abs(others)) / math.sqrt(len(inside))  # of a median of that many steps
+    if typical > math.log(1 - MONTH_DIP) or typical > -8 * noise or (inside < 0).mean() < 0.8:
+        return None
+    return float(typical), np.flatnonzero(mask & (x < 0)), len(inside)
+
+
+def yearly_dips(change, dip, year, chunk: int) -> np.ndarray:
+    """Which of the dips also show, at least a third as deep, in a third of the other years (snow in summer)."""
+    first = np.arange(len(change)) * chunk
+    mid = (year[first] + year[np.minimum(first + chunk, len(year)) - 1]) / 2
+    span = max(SEASON, chunk * (year[-1] - year[0]) / max(len(year) - 1, 1) / 2)
+    out = np.zeros(len(dip), dtype=bool)
+    for n, i in enumerate(dip):
+        apart = mid - mid[i]
+        whole = np.rint(apart)
+        peers = (whole != 0) & (np.abs(apart - whole) <= span) & ~np.isnan(change)
+        others = np.unique(whole[peers])
+        also = np.unique(whole[peers & (change < change[i] / 3)])
+        out[n] = len(others) >= 2 and 3 * len(also) >= len(others)
+    return out
+
+
 def check_array(name: str, meta: Meta, sizes: dict[str, int], small: float = 0.5, coord_of=None) -> ArrayReport:
     grid = [math.ceil(s / c) if c else 0 for s, c in zip(meta.shape, meta.chunks)]
     expected = math.prod(grid)
@@ -250,8 +333,7 @@ def check_array(name: str, meta: Meta, sizes: dict[str, int], small: float = 0.5
     if not grid:
         return rep
 
-    # The axis along which gaps are described: time if there is one, else the one with the most chunks.
-    main = dims.index("time") if "time" in dims else int(np.argmax(grid))
+    main = main_axis(dims, grid)
     # Without a time axis the sizes compare places with each other; a quiet place is no reason to worry.
     in_space = dims[main].lower() in SPACE or dims[main].startswith("projection_")
     step = idx[:, main]
@@ -339,6 +421,36 @@ def check_array(name: str, meta: Meta, sizes: dict[str, int], small: float = 0.5
     if (hit := low & ~flat).any():
         rep.add("note", "smaller", f"{int(hit.sum())} {what} are smaller than {100 * small:.0f} % of the usual "
                 f"size at their position (season, or partly empty): {where(t[hit], main)}", at[hit])  # fmt: skip
+
+    # Small drops are only visible next to the steps before and after.
+    use = by_time[(ok[g] & ~flat)[by_time]]
+    if in_space or not len(use) or grid[main] < 5 * MIN_COMPARE:
+        return rep
+    change = beside(s[use], g[use], t[use], len(used), grid[main])
+    dates = coord_of(dims[main]) if coord_of else None
+    if dates is not None and len(dates) == meta.shape[main]:
+        size_of = meta.chunks[main]
+        clock = np.array([d[11:16] for d in dates[::size_of]])
+        for word, mask in month_edges(dates, size_of, grid[main]):
+            if got := dip_at(change, mask, clock):
+                typical, below, number = got
+                rep.add("check", "month-edge", f"the {what} with the {word} time step of the month are smaller than those "
+                        f"before and after: {len(below)} of {number}, typically by {100 * -math.expm1(typical):.1f} % "
+                        f"({where(below, main)})", at[np.isin(t, below)])  # fmt: skip
+                change[mask] = np.nan  # already reported
+    # Sizes go up and down by chance equally far, so a real dip goes clearly deeper than any step rises.
+    highest = np.nanmax(change, initial=0)
+    known_low = np.zeros(grid[main], dtype=bool)
+    known_low[t[low]] = True
+    dip = np.flatnonzero((change < min(math.log(1 - DIP), -1.5 * highest)) & ~known_low)
+    if len(dip) and year is None and dates is not None:
+        year = years(dates)
+    if len(dip) and year is not None and len(year) == meta.shape[main]:
+        dip = dip[~yearly_dips(change, dip, year, meta.chunks[main])]
+    if len(dip):
+        rep.add("note", "dip", f"{len(dip)} steps are smaller than the steps before and after, by up to "
+                f"{100 * -math.expm1(change[dip].min()):.0f} % (partly empty, or packed differently): {where(dip, main)}",
+                at[np.isin(t, dip)])  # fmt: skip
     return rep
 
 
@@ -498,6 +610,12 @@ def classify(x: np.ndarray, fills: list) -> str:
     return f"all {names[0]}" if len(names) == 1 else f"only {' and '.join(names)}"
 
 
+def lost_steps(x: np.ndarray, axis: int, fills: list) -> tuple[int, int]:
+    """How many of the steps along `axis` hold only NaN or the fill value, and how many steps there are."""
+    kinds = [classify(part, fills) for part in np.moveaxis(x, axis, 0)]
+    return sum(k == "all NaN" or k.startswith(("all fill value", "only NaN and fill")) for k in kinds), len(kinds)
+
+
 def read_samples(store, found, reports: list[ArrayReport], number: int, pool) -> None:
     """Read up to `number` chunks of each finding about sizes, and write into the finding what they hold."""
     import zarr
@@ -512,6 +630,9 @@ def read_samples(store, found, reports: list[ArrayReport], number: int, pool) ->
         fills = [v for v in (attrs.get("_FillValue"), attrs.get("missing_value"), doc.get("fill_value"))
                  if isinstance(v, (int, float))]  # fmt: skip
         n = len(finding.examples)
+        inside = finding.kind in {"dip", "month-edge"}  # the chunk is fine as a whole, so look at its steps
+        grid = [math.ceil(s / c) for s, c in zip(meta.shape, meta.chunks)]
+        axis = main_axis(meta.dims if meta.dims and len(meta.dims) == len(grid) else [], grid)
         pick = np.unique(np.linspace(0, n - 1, min(n, number)).astype(int))
         size = meta.chunks
         part = ""
@@ -526,7 +647,13 @@ def read_samples(store, found, reports: list[ArrayReport], number: int, pool) ->
             for i in pick:
                 # The inner chunk in the middle of the shard; for size == meta.chunks this is the whole chunk.
                 first = [p * c + (c // z // 2) * z for p, c, z in zip(finding.examples[i], meta.chunks, size)]
-                text = classify(array[tuple(slice(a, a + z) for a, z in zip(first, size))], fills)
+                data = array[tuple(slice(a, a + z) for a, z in zip(first, size))]
+                text = classify(data, fills)
+                if inside and text == "varied values":
+                    lost, steps = lost_steps(data, axis, fills)
+                    text = f"{lost} of {steps} time steps without data" if lost else "no empty time step"
+                    if lost:
+                        finding.level = "check"
                 seen[text] = seen.get(text, 0) + 1
         except Exception as e:  # noqa: BLE001 - a chunk that can't be read is a result too
             finding.sample = f"reading failed: {type(e).__name__}: {str(e).splitlines()[0][:200] if str(e) else ''}"
@@ -539,7 +666,7 @@ def read_samples(store, found, reports: list[ArrayReport], number: int, pool) ->
         if set(seen) == {"varied values"}:
             finding.level = "note"
 
-    kinds = {"constant", "small", "long-gap", "seasonal", "sparse", "smaller"}
+    kinds = {"constant", "small", "long-gap", "seasonal", "sparse", "smaller", "dip", "month-edge"}
     list(pool.map(one, [(r, f) for r in reports for f in r.findings if f.kind in kinds and f.examples]))
 
 

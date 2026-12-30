@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 import zarr
 
-from zarr_checkup import _cuts, _list_part, checkup, classify, main, parse_meta, ranges
+from zarr_checkup import MIN_RAW, _cuts, _list_part, beside, checkup, classify, main, parse_meta, ranges
 
 NT, CT = 200, 10  # 20 chunks in time
 
@@ -387,3 +387,129 @@ def test_sparse_field_around_the_limit_is_not_a_long_gap(tmp_path):
     assert min(share) < 0.01 < max(share) < 0.02
     assert sum(x < 0.01 for x in share) > 10
     assert not checkup(str(p)).needs_look
+
+
+EVERY = 6  # hours between steps
+
+
+def steps(path, spoil=None, chunk=1, nt=400 * 24 // EVERY, wave=0.0):
+    """Noise every six hours; `spoil(data, day of month, hour)` plants a fault. Dates start on 2000-01-01."""
+    rng = np.random.default_rng(1)
+    data = rng.normal(280, 10, (nt, 60, 60)).astype("f4")
+    when = np.datetime64("2000-01-01T00") + (EVERY * np.arange(nt)).astype("timedelta64[h]")
+    day = (when.astype("datetime64[D]") - when.astype("datetime64[M]")).astype(int) + 1
+    hour = EVERY * np.arange(nt) % 24
+    if wave:  # a daily cycle: the hours differ in size
+        for h in range(0, 24, EVERY):
+            data[hour == h, : int(wave * h)] = 0
+    if spoil:
+        spoil(data, day, hour)
+    write(path, 3, nt=nt, data=data, chunks=(chunk, 60, 60))
+    t = zarr.open_array(path / "time", mode="a")
+    t[:] = EVERY * np.arange(nt)
+    t.attrs["units"] = "hours since 2000-01-01"
+    zarr.consolidate_metadata(path)
+    r = checkup(str(path), arrays=["tas"])
+    assert np.prod(r.arrays[0].chunks) * 4 >= MIN_RAW  # else nothing would be compared
+    return r
+
+
+def first_hours(data, day, hour):
+    data[(day == 1) & (hour == 0), 0, :50] = np.nan  # 1.4 % of the field
+
+
+def test_small_drop_at_every_month_start(tmp_path):
+    f = found(steps(tmp_path / "s", first_hours))
+    assert set(f) == {"month-edge"}
+    assert f["month-edge"].level == "check"
+    assert "first time step of the month" in f["month-edge"].message
+    assert "14 of 14" in f["month-edge"].message
+    assert "124 (2000-02-01 00:00)" in f["month-edge"].message
+
+
+def test_small_drop_at_every_month_end(tmp_path):
+    def last_hours(data, day, hour):
+        data[np.flatnonzero((day == 1) & (hour == 0))[1:] - 1, 0, :50] = np.nan
+
+    f = found(steps(tmp_path / "s", last_hours))
+    assert set(f) == {"month-edge"}
+    assert "last time step of the month" in f["month-edge"].message
+
+
+def test_month_start_inside_longer_chunks(tmp_path):
+    def spoil(data, day, hour):
+        data[(day == 1) & (hour == 0)] = np.nan
+
+    f = found(steps(tmp_path / "s", spoil, chunk=2))
+    assert set(f) == {"month-edge"}
+
+
+def test_midnight_that_is_always_smaller_is_fine(tmp_path):
+    def midnight(data, day, hour):
+        data[hour == 0, 0, :50] = np.nan
+
+    assert not found(steps(tmp_path / "s", midnight))
+
+
+def test_daily_cycle_is_fine(tmp_path):
+    assert not found(steps(tmp_path / "s", wave=0.5))
+
+
+def test_month_start_on_top_of_a_daily_cycle(tmp_path):
+    f = found(steps(tmp_path / "s", first_hours, wave=0.5))
+    assert set(f) == {"month-edge"}
+    assert "2000-02-01 00:00" in f["month-edge"].message
+    assert len(f["month-edge"].examples) == 14
+
+
+def test_single_dip_is_a_note(tmp_path):
+    def spoil(data, day, hour):
+        data[833, :12] = np.nan  # 20 % of one hour
+
+    r = steps(tmp_path / "s", spoil)
+    assert set(found(r)) == {"dip"}
+    assert "833 (2000-07-27 06:00)" in found(r)["dip"].message
+    assert not r.needs_look
+
+
+def test_beside_in_batches_and_with_gaps():
+    rng = np.random.default_rng(0)
+    size = rng.normal(1000, 5, (50, 60_000))
+    size[:, 777] *= 0.9
+    keep = rng.random(size.shape) > 0.1
+    group, step = np.nonzero(keep)
+    change = beside(size[keep], group, step, 50, 60_000)
+    assert np.isclose(change[777], np.log(0.9), atol=0.005)
+    assert np.nanmax(np.abs(np.delete(change, 777))) < 0.06
+
+
+@pytest.mark.parametrize("value, level", [(np.nan, "check"), (0, "note")])
+def test_sample_finds_the_lost_step_in_a_dip(tmp_path, value, level):
+    def spoil(data, day, hour):
+        data[832] = value  # one step of a chunk of four
+
+    path = tmp_path / "s"
+    assert found(steps(path, spoil, chunk=4))["dip"].level == "note"
+    f = found(checkup(str(path), arrays=["tas"], sample=2))
+    assert f["dip"].level == level
+    assert ("1 of 4 time steps without data" in f["dip"].sample) == (level == "check")
+
+
+def test_sample_keeps_the_month_start_finding(tmp_path):
+    steps(tmp_path / "s", first_hours)
+    f = found(checkup(str(tmp_path / "s"), arrays=["tas"], sample=2))
+    assert f["month-edge"].level == "check"
+    assert "no empty time step" in f["month-edge"].sample
+
+
+def test_dip_in_the_same_season_every_year_is_fine(tmp_path):
+    def data(extra=None):
+        d = np.random.default_rng(0).normal(280, 10, (YEARS, 60, 60)).astype("f4")
+        d[np.arange(YEARS) % 365 // 10 == 20, :12] = 0
+        if extra:
+            d[extra : extra + 10, :12] = 0
+        return d
+
+    assert not found(checkup(str(write(tmp_path / "a", nt=YEARS, data=data(), chunks=(10, 60, 60)))))
+    f = found(checkup(str(write(tmp_path / "b", nt=YEARS, data=data(1100), chunks=(10, 60, 60)))))
+    assert "time 1100..1109" in f["dip"].message

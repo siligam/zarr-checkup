@@ -789,3 +789,38 @@ def test_known_limits_of_damaged_and_uncompressed_chunks(tmp_path):
     chunk(p, 3, 5).write_bytes(raw)
     q = write(tmp_path / "raw", 3, data=np.full((NT, 40, 40), np.nan, "f4"), compressors=None)
     assert not any(a.findings for s in (p, q) for a in checkup(str(s), sample=3).arrays)
+
+
+@both
+def test_chunk_number_beyond_64_bits_is_outside(tmp_path, fmt):
+    p = write(tmp_path / "s", fmt)
+    for number in (2**63 - 1, 2**63, 10**30):
+        extra = chunk(p, fmt, number)
+        extra.parent.mkdir(parents=True, exist_ok=True)
+        extra.write_bytes(b"x")
+    f = found(checkup(str(p)))
+    assert set(f) == {"outside"} and "3 chunks" in f["outside"].message
+
+
+@pytest.mark.parametrize("digit", ["\u0663", "\uff13", "\u00b3"])  # Arabic, full width and superscript 3
+@both
+def test_only_ascii_digits_are_chunk_numbers(tmp_path, fmt, digit):
+    p = write(tmp_path / "s", fmt)
+    other = chunk(p, fmt, digit)
+    if fmt == 2:
+        chunk(p, fmt, 3).rename(other)
+    else:
+        (p / "tas/c/3").rename(p / "tas/c" / digit)
+    assert "1 of 20" in found(checkup(str(p)))["missing"].message
+
+
+def test_damaged_array_without_metadata_at_the_root(tmp_path, capsys):
+    (tmp_path / "s" / "tas").mkdir(parents=True)
+    (tmp_path / "s" / "tas" / "zarr.json").write_text("{")
+    r = checkup(str(tmp_path / "s"))
+    assert [f.kind for f in r.findings if f.kind != "no-arrays"] == ["damaged"] and "tas" in r.findings[0].message
+    assert main([str(tmp_path / "s")]) == 1 and "metadata of tas" in capsys.readouterr().out
+    # A folder that has nothing to do with Zarr is still refused.
+    (tmp_path / "other").mkdir()
+    with pytest.raises(CheckupError, match="no Zarr metadata"):
+        checkup(str(tmp_path / "other"))

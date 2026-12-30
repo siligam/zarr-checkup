@@ -85,6 +85,8 @@ for array in report.arrays:
   fill value.
 - **No finding is no proof either.** Wrong but varied values are never visible. One bad time step inside a larger chunk
   shows only if the chunk gets clearly smaller. A gap that comes back every year looks like a season.
+- **Damaged chunks:** one that still has a normal size is not noticed.
+- **Arrays without compression:** the size says nothing about the values, so a variable of only NaN is not noticed.
 - **Sharded arrays:** only whole shards are checked, not the chunks inside them.
 - **Very large stores:** listing costs about 350 bytes per object, so a million chunks mean some 350 MB.
 

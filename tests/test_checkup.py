@@ -658,3 +658,30 @@ def test_one_thing_is_not_plural():
     assert count(0, "arrays") == "0 arrays"
     assert count(1, "shards", "are") == "1 shard is"
     assert count(2, "chunks", "lie") == "2 chunks lie"
+
+
+@both
+@pytest.mark.parametrize("longer", [False, True])
+def test_uncompressed_chunk_of_the_wrong_size(tmp_path, fmt, longer):
+    p = write(tmp_path / "s", fmt, nt=NT - 3, compressors=None)  # the last chunk is stored in full too
+    assert not checkup(str(p)).needs_look
+    raw = chunk(p, fmt, 5).read_bytes()
+    chunk(p, fmt, 5).write_bytes(raw + b"x" if longer else raw[:-1])
+    r = checkup(str(p))
+    f = found(r)
+    assert list(f) == ["wrong-size"] and r.needs_look
+    assert f["wrong-size"].examples == [[5, 0, 0]] and "exactly 64000 bytes" in f["wrong-size"].message
+
+
+def test_stored_size():
+    p3 = {"zarr_format": 3, "shape": [8], "data_type": "float32", "chunk_key_encoding": {"name": "default"},
+          "chunk_grid": {"name": "regular", "configuration": {"chunk_shape": [4]}}}  # fmt: skip
+    sizes = {("bytes",): 16, ("transpose", "bytes"): 16, ("bytes", "crc32c"): 20, ("bytes", "zstd"): None,
+             ("bytes", "numcodecs.shuffle"): None}  # fmt: skip
+    for codecs, size in sizes.items():
+        assert parse_meta(p3 | {"codecs": [{"name": c} for c in codecs]}, {}).stored == size
+    assert parse_meta(p3 | {"data_type": "string", "codecs": [{"name": "vlen-utf8"}]}, {}).stored is None
+    p2 = {"zarr_format": 2, "shape": [8], "chunks": [4], "dtype": "<f4", "compressor": None, "filters": None}
+    assert parse_meta(p2, {}).stored == 16
+    assert parse_meta(p2 | {"filters": [{"id": "delta"}]}, {}).stored is None
+    assert parse_meta(p2 | {"dtype": "|O"}, {}).stored is None

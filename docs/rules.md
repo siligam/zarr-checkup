@@ -29,6 +29,7 @@ axis with the most chunks takes the role of time.
 | `layer` | CHECK | a whole member, level or forecast step has no chunks. Recognized by the name of the dimension |
 | `never-written` | NOTE | a position has no chunks at any time, often on purpose (land in an ocean field) |
 | `zero-bytes` | CHECK | chunks with a size of 0 bytes |
+| `wrong-size` | CHECK | a chunk without compression that is shorter or longer than its shape and data type require |
 | `outside` | CHECK | chunks outside the shape of the array, perhaps left over from a resize |
 
 ## Suspicious sizes

@@ -141,6 +141,9 @@ def check_array(name: str, meta: Meta, sizes: dict[str, int], small: float = 0.5
         return rep
     if (n := int((size == 0).sum())) > 0:
         rep.add("check", "zero-bytes", f"{count(n, what, 'have')} a size of 0 bytes")
+    if meta.stored and (wrong := (size > 0) & (size != meta.stored)).any():
+        rep.add("check", "wrong-size", f"{count(int(wrong.sum()), what, 'have')} the wrong size: without compression "
+                f"each needs exactly {meta.stored} bytes", idx[wrong])  # fmt: skip
     if not grid:
         return rep
 

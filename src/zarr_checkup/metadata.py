@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 
 import numpy as np
@@ -22,6 +23,7 @@ class Meta:
     lead: str  # "c" for the default Zarr v3 keys, else ""
     dims: list[str] | None
     inner: list[int] | None = None  # chunk shape inside a shard
+    stored: int | None = None  # bytes of every stored chunk, if the metadata alone says so
 
 
 def item_size(dtype) -> int | None:
@@ -48,7 +50,7 @@ def _parse_meta(doc: dict, attrs: dict) -> Meta:
         item = item_size(doc["dtype"])
         packed = doc.get("compressor") is not None or bool(doc.get("filters"))
         return Meta(doc["shape"], doc["chunks"], item, packed, False, doc.get("dimension_separator", "."), "",
-                    attrs.get("_ARRAY_DIMENSIONS"))  # fmt: skip
+                    attrs.get("_ARRAY_DIMENSIONS"), stored=None if packed or not item else math.prod(doc["chunks"]) * item)  # fmt: skip
     if doc["chunk_grid"]["name"] != "regular":
         raise CheckupError(f"chunk grid '{doc['chunk_grid']['name']}' is not supported")
     item = item_size(doc["data_type"])
@@ -56,12 +58,16 @@ def _parse_meta(doc: dict, attrs: dict) -> Meta:
     default = enc["name"] == "default"
     codecs = [c["name"] for c in doc["codecs"]]
     dims = doc.get("dimension_names")
-    return Meta(doc["shape"], doc["chunk_grid"]["configuration"]["chunk_shape"], item, len(codecs) > 1 or
+    shape = doc["chunk_grid"]["configuration"]["chunk_shape"]
+    # These codecs keep the size, only the checksum adds 4 bytes.
+    plain = item and set(codecs) <= {"transpose", "bytes", "crc32c"}
+    stored = math.prod(shape) * item + 4 * codecs.count("crc32c") if plain else None
+    return Meta(doc["shape"], shape, item, len(codecs) > 1 or
                 "sharding_indexed" in codecs, "sharding_indexed" in codecs,
                 enc.get("configuration", {}).get("separator", "/" if default else "."), "c" if default else "",
                 dims if dims and all(dims) else None,
                 next((c["configuration"]["chunk_shape"] for c in doc["codecs"] if c["name"] == "sharding_indexed"),
-                     None))  # fmt: skip
+                     None), stored)  # fmt: skip
 
 
 def parse_keys(sizes: dict[str, int], meta: Meta) -> tuple[np.ndarray, np.ndarray, int]:

@@ -10,7 +10,7 @@ from zarr_checkup import checkup
 from zarr_checkup.cli import main
 from zarr_checkup.metadata import main_axis, parse_meta
 from zarr_checkup.rules import MIN_RAW, ranges
-from zarr_checkup.sample import classify
+from zarr_checkup.sample import classify, fill_values
 from zarr_checkup.store import _cuts, _list_part
 from zarr_checkup.timeaxis import beside
 
@@ -545,3 +545,18 @@ def test_gap_inside_a_projection_of_the_future(tmp_path):
     chunk(p, 2, 10).unlink()
     f = found(checkup(str(p)))["missing"]
     assert f.level == "check" and "future" not in f.message and "2090-04-11" in f.message
+
+
+def test_fill_values():
+    # "AAAAAICHw8A=" is what Xarray writes for -9999.0
+    assert fill_values({"fill_value": 0.0}, {"_FillValue": "AAAAAICHw8A="}) == [-9999.0, 0.0]
+    assert fill_values({"fill_value": "NaN"}, {"missing_value": 7}) == [7]
+
+
+def test_lost_step_with_the_fill_value_of_xarray(tmp_path):
+    data = np.random.default_rng(0).normal(280, 10, (800, 40, 40)).astype("f4")
+    data[403] = -9999
+    p = write(tmp_path / "s", 3, nt=800, data=data, fill=0.0)
+    zarr.open_array(p / "tas", mode="r+").attrs["_FillValue"] = "AAAAAICHw8A="
+    f = found(checkup(str(p), sample=2))["dip"]
+    assert f.level == "check" and "1 of 10 time steps without data" in f.sample

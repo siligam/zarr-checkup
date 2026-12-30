@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import base64
+import binascii
 import math
+import struct
 
 import numpy as np
 
@@ -10,6 +13,20 @@ from .metadata import main_axis, parse_meta
 from .report import ArrayReport
 
 MAX_READ = 256e6  # bytes; of larger (sharded) pieces only one inner chunk is read
+
+
+def fill_values(doc: dict, attrs: dict) -> list[float]:
+    """The numbers that mean "no data"."""
+    out = []
+    for v in (attrs.get("_FillValue"), attrs.get("missing_value"), doc.get("fill_value")):
+        if isinstance(v, str):  # Xarray writes floats to Zarr v3 attributes as base64 of 8 bytes
+            try:
+                v = struct.unpack("<d", base64.b64decode(v, validate=True))[0]
+            except (binascii.Error, struct.error, ValueError):
+                continue
+        if isinstance(v, (int, float)):
+            out.append(v)
+    return out
 
 
 def classify(x: np.ndarray, fills: list) -> str:
@@ -50,8 +67,7 @@ def read_samples(store, found, reports: list[ArrayReport], number: int, pool) ->
         rep, finding = job
         doc, attrs, _ = found[rep.name if rep.name != "/" else ""]
         meta = parse_meta(doc, attrs)
-        fills = [v for v in (attrs.get("_FillValue"), attrs.get("missing_value"), doc.get("fill_value"))
-                 if isinstance(v, (int, float))]  # fmt: skip
+        fills = fill_values(doc, attrs)
         n = len(finding.examples)
         inside = finding.kind in {"dip", "month-edge"}  # the chunk is fine as a whole, so look at its steps
         grid = [math.ceil(s / c) for s, c in zip(meta.shape, meta.chunks)]

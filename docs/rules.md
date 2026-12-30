@@ -18,7 +18,7 @@ axis with the most chunks takes the role of time.
 | `not-consolidated` | CHECK | a Zarr v2 group without `.zmetadata`; over https it may open as an empty dataset |
 | `gone` | CHECK | an array is in the consolidated metadata, but not in the store |
 | `damaged` | CHECK | metadata that can't be read |
-| `skipped` | CHECK | an array that was not checked, for example because its chunks are uneven |
+| `skipped` | CHECK | an array that was not checked, because its chunks are uneven, or its shape and chunks don't fit together |
 
 ## Missing and broken chunks
 
@@ -90,6 +90,7 @@ least 50 chunks.
 - A member, level or forecast step that is missing completely, if the name of its dimension is not recognized. It is
   then only a NOTE (`never-written`).
 - Missing chunks inside a shard: only whole shards are checked.
+- An unknown compression or data type in the metadata: the chunks are checked, but Zarr may not be able to open the array.
 
 ## How well tested
 

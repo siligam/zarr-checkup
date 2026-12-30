@@ -1,0 +1,20 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "zarr-checkup"
+version = "0.0.1"
+description = "Is this Zarr store complete? Finds gaps and suspicious chunks from the object listing, without reading the data."
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = ["obstore>=0.8", "numpy", "zarr>=3.1", "cftime"]
+
+[project.scripts]
+zarr-checkup = "zarr_checkup:main"
+
+[dependency-groups]
+dev = ["pytest", "ruff"]
+
+[tool.ruff]
+line-length = 110

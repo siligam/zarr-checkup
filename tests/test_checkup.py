@@ -1,0 +1,184 @@
+"""Stores with planted faults: each test breaks one thing and expects exactly that finding."""
+
+import json
+
+import numpy as np
+import pytest
+import zarr
+
+from zarr_checkup import checkup, main, ranges
+
+NT, CT = 200, 10  # 20 chunks in time
+
+
+def write(path, fmt=2, nt=NT, data=None, name="tas", fill=np.nan, **kw):
+    root = zarr.open_group(path, mode="w", zarr_format=fmt)
+    rng = np.random.default_rng(0)
+    data = rng.normal(280, 10, (nt, 40, 40)).astype("f4") if data is None else data
+    dims = ("time", "lat", "lon")
+    extra = {"dimension_names": dims} if fmt == 3 else {}
+    a = root.create_array(name, shape=data.shape, chunks=kw.pop("chunks", (CT, 40, 40)), dtype="f4", fill_value=fill,
+                          config={"write_empty_chunks": True}, **extra, **kw)  # fmt: skip
+    a[:] = data
+    textra = {"dimension_names": ("time",)} if fmt == 3 else {}
+    t = root.create_array("time", shape=(nt,), chunks=(nt,), dtype="i8", **textra)
+    t[:] = np.arange(nt)
+    t.attrs.update(units="days since 2000-01-01", calendar="standard")
+    if fmt == 2:
+        a.attrs["_ARRAY_DIMENSIONS"] = list(dims)
+        t.attrs["_ARRAY_DIMENSIONS"] = ["time"]
+        zarr.consolidate_metadata(path)
+    return path
+
+
+def chunk(path, fmt, i, name="tas"):
+    return path / name / (f"{i}.0.0" if fmt == 2 else f"c/{i}/0/0")
+
+
+def found(report, name="tas"):
+    arr = next(a for a in report.arrays if a.name == name)
+    return {f.kind: f for f in arr.findings}
+
+
+both = pytest.mark.parametrize("fmt", [2, 3])
+
+
+@both
+def test_healthy_store_is_clean(tmp_path, fmt):
+    r = checkup(str(write(tmp_path / "s", fmt)))
+    assert not r.needs_look
+    assert {a.name: (a.present, a.expected) for a in r.arrays} == {"tas": (20, 20), "time": (1, 1)}
+
+
+@both
+def test_gap_is_located_with_dates(tmp_path, fmt):
+    p = write(tmp_path / "s", fmt)
+    for i in (3, 4, 12):
+        chunk(p, fmt, i).unlink()
+    f = found(checkup(str(p)))
+    assert set(f) == {"missing"}
+    assert "3 of 20" in f["missing"].message
+    assert "30..49 (2000-01-31 00:00 to 2000-02-19 00:00)" in f["missing"].message
+    assert "120..129" in f["missing"].message
+
+
+@both
+def test_one_constant_chunk(tmp_path, fmt):
+    data = np.random.default_rng(0).normal(280, 10, (NT, 40, 40)).astype("f4")
+    data[50:60] = np.nan
+    f = found(checkup(str(write(tmp_path / "s", fmt, data=data))))
+    assert set(f) == {"small"}
+    assert "time 50..59" in f["small"].message
+
+
+@both
+def test_variable_of_only_nan(tmp_path, fmt):
+    f = found(checkup(str(write(tmp_path / "s", fmt, data=np.full((NT, 40, 40), np.nan, "f4")))))
+    assert set(f) == {"constant"}
+
+
+@both
+def test_no_chunks_at_all(tmp_path, fmt):
+    p = write(tmp_path / "s", fmt)
+    for i in range(20):
+        chunk(p, fmt, i).unlink()
+    assert set(found(checkup(str(p)))) == {"empty"}
+
+
+def test_short_last_chunk_is_fine(tmp_path):
+    # Sharded v3 and some codecs store a short edge chunk smaller; it must not be flagged.
+    p = write(tmp_path / "s", nt=NT + 1)
+    last = chunk(p, 2, 20)
+    last.write_bytes(last.read_bytes()[:500])
+    assert not checkup(str(p)).needs_look
+
+
+def test_positions_never_written_are_a_note(tmp_path):
+    p = write(tmp_path / "s", chunks=(CT, 20, 20))
+    for i in range(20):
+        (p / "tas" / f"{i}.0.1").unlink()
+    r = checkup(str(p))
+    assert set(found(r)) == {"never-written"}
+    assert not r.needs_look
+
+
+def test_partly_missing_step(tmp_path):
+    p = write(tmp_path / "s", chunks=(CT, 20, 20))
+    (p / "tas" / "7.0.1").unlink()
+    f = found(checkup(str(p)))
+    assert "1 of 80" in f["missing"].message
+    assert "partly: time 70..79" in f["missing"].message
+
+
+def test_quiet_position_is_compared_with_itself(tmp_path):
+    # Half of the map is smooth and compresses well: smaller than the rest, but always so.
+    data = np.random.default_rng(0).normal(280, 10, (NT, 40, 40)).astype("f4")
+    data[:, :, 20:] = np.round(data[:, :, 20:] / 10)
+    assert not checkup(str(write(tmp_path / "s", data=data, chunks=(CT, 40, 20)))).needs_look
+
+
+def test_zero_bytes_and_leftover(tmp_path):
+    p = write(tmp_path / "s")
+    chunk(p, 2, 5).write_bytes(b"")
+    chunk(p, 2, 99).write_bytes(b"x")
+    assert set(found(checkup(str(p)))) == {"zero-bytes", "outside"}
+
+
+def test_missing_shard(tmp_path):
+    p = write(tmp_path / "s", 3, chunks=(5, 40, 40), shards=(CT, 40, 40))
+    chunk(p, 3, 2).unlink()
+    r = checkup(str(p))
+    assert "1 of 20 shards" in found(r)["missing"].message
+
+
+def test_nested_group_and_array_filter(tmp_path):
+    write(tmp_path / "s" / "PT1H", 3)
+    zarr.open_group(tmp_path / "s", mode="a", zarr_format=3)
+    r = checkup(str(tmp_path / "s"), arrays=["PT1H/tas"])
+    assert [a.name for a in r.arrays] == ["PT1H/tas"]
+
+
+def test_no_consolidated_metadata(tmp_path):
+    p = write(tmp_path / "s")
+    (p / ".zmetadata").unlink()
+    assert [f.kind for f in checkup(str(p)).findings] == ["not-consolidated"]
+
+
+def test_exit_codes_and_json(tmp_path, capsys):
+    p = write(tmp_path / "s")
+    assert main([str(p)]) == 0
+    chunk(p, 2, 3).unlink()
+    capsys.readouterr()
+    assert main([str(p), "--json"]) == 1
+    assert json.loads(capsys.readouterr().out)["arrays"][0]["present"] == 19
+    (tmp_path / "plain").mkdir()
+    assert main([str(tmp_path / "plain")]) == 2
+    assert main([str(tmp_path / "nowhere")]) == 2
+
+
+def test_sparse_field_is_a_note(tmp_path):
+    rng = np.random.default_rng(0)
+    data = np.zeros((NT, 40, 40), "f4")
+    for t in range(NT):
+        data[t, 0, : rng.integers(0, 3)] = 1
+    f = found(checkup(str(write(tmp_path / "s", data=data))))
+    assert {k: v.level for k, v in f.items()} == {"sparse": "note"}
+
+
+def test_half_empty_chunk_is_a_note(tmp_path):
+    data = np.random.default_rng(0).normal(280, 10, (NT, 40, 40)).astype("f4")
+    data[50:57] = 0
+    r = checkup(str(write(tmp_path / "s", data=data)))
+    assert set(found(r)) == {"smaller"}
+    assert not r.needs_look
+
+
+def test_scalar_without_chunk_is_a_note(tmp_path):
+    p = write(tmp_path / "s", 3)
+    zarr.open_group(p, mode="a").create_array("spatial_ref", shape=(), dtype="i8")
+    assert not checkup(str(p)).needs_look
+
+
+def test_ranges():
+    assert ranges([7, 1, 2, 3]) == [(1, 3), (7, 7)]
+    assert ranges([]) == []

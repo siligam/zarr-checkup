@@ -7,14 +7,19 @@ name = "zarr-checkup"
 version = "0.0.1"
 description = "Is this Zarr store complete? Finds gaps and suspicious chunks from the object listing, without reading the data."
 readme = "README.md"
-requires-python = ">=3.11"
+requires-python = ">=3.12"
+license = "MIT"
+license-files = ["LICENSE"]
 dependencies = ["obstore>=0.8", "numpy", "zarr>=3.1", "cftime"]
 
 [project.scripts]
 zarr-checkup = "zarr_checkup:main"
 
 [dependency-groups]
-dev = ["pytest", "ruff"]
+dev = ["pytest", "ruff", "ty>=1.5"]
 
 [tool.ruff]
 line-length = 110
+
+[tool.ty.environment]
+python-version = "3.12"  # the oldest supported version

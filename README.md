@@ -34,4 +34,6 @@ Listing costs about 350 bytes per object, so a store with a million chunks means
 visible if the chunk gets clearly smaller than its neighbours (5 % or more; less if it happens every month). Three or more
 bad steps in a row hide each other from this comparison. Wrong but varied values are never visible. https:// works for S3 and Google Cloud buckets that allow listing.
 
-Development: `uv run pytest`, `uvx ruff check`.
+Development: `uv run pytest`, `uv run ruff check`, `uv run ty check src`.
+
+License: MIT.

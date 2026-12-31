@@ -18,7 +18,7 @@ axis with the most chunks takes the role of time.
 | `not-consolidated` | CHECK | a Zarr v2 group without `.zmetadata`; over https it may open as an empty dataset |
 | `gone` | CHECK | an array is in the consolidated metadata, but not in the store |
 | `damaged` | CHECK | metadata that can't be read |
-| `skipped` | CHECK | an array that was not checked, because its chunks are uneven, or its shape and chunks don't fit together |
+| `skipped` | CHECK | an array that was not checked, because its metadata is incomplete, its chunks are uneven, or its shape and chunks don't fit together |
 
 ## Missing and broken chunks
 
@@ -41,19 +41,23 @@ size.
 |---|---|---|
 | `constant` | CHECK | more than 95 % of the chunks are nearly empty, and more than 95 % have the same size: probably only NaN or 0 |
 | `sparse` | NOTE | more than 95 % of the chunks are nearly empty, but their sizes differ: probably rare events |
-| `small` | CHECK | chunks are nearly empty, the usual chunk at their position is not. NOTE without a time axis |
+| `small` | CHECK | chunks are nearly empty, the usual chunk at their position is not. NOTE along a map axis (see below) |
 | `long-gap` | CHECK | more than half of the chunks at a position are nearly empty, in one stretch |
 | `seasonal` | NOTE | nearly empty, but so is the same season in at least a third of the other years (snow in summer) |
 | `smaller` | NOTE | less than half the usual size at the position, but not nearly empty. `--small` changes the half |
 
 These rules leave out coordinates, arrays without compression, arrays whose uncompressed chunks are below 10,000 bytes,
 and chunks that are cut off by the edge of the array. All except `constant` and `sparse` need at least 10 chunks at a
-position.
+position. `seasonal` also needs dates.
+
+Without a time axis, the sizes may compare places on a map, where a quiet place is no reason to worry. So if the axis that
+takes the role of time has a name such as `lat`, `x`, `cell` or `level`, `small` is only a NOTE, and `long-gap` and the small
+drops below are left out. Any other name, or none, is treated like time.
 
 ## Small drops
 
-These two rules compare each time step of chunks with the two before and the two after it. They need a time axis with at
-least 50 chunks.
+These two rules compare each step of chunks with the two before and the two after it. They need at least 50 chunks along
+time, or along the axis that takes its role. `month-edge` also needs dates.
 
 | Finding | Level | Trigger |
 |---|---|---|
@@ -65,7 +69,8 @@ least 50 chunks.
 `--sample N` reads up to N chunks of each finding about sizes.
 
 - All chunks that were read hold varied values: the finding becomes a NOTE.
-- For `dip` and `month-edge` it counts the time steps without data. If there are any, the finding is a CHECK.
+- For `dip` and `month-edge` it counts the time steps without data instead. If there are any, the finding is a CHECK. If
+  there are none, nothing changes: `dip` stays a NOTE and `month-edge` a CHECK.
 - A chunk can't be read: the finding becomes a CHECK.
 - Chunks above 256 MB are not read. In sharded arrays, one inner chunk is read instead.
 

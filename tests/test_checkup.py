@@ -27,8 +27,16 @@ def write(path, fmt=2, nt=NT, data=None, name="tas", fill=np.nan, **kw):
     data = rng.normal(280, 10, (nt, 40, 40)).astype("f4") if data is None else data
     dims = ("time", "lat", "lon")
     extra = {"dimension_names": dims} if fmt == 3 else {}
-    a = root.create_array(name, shape=data.shape, chunks=kw.pop("chunks", (CT, 40, 40)), dtype="f4", fill_value=fill,
-                          config={"write_empty_chunks": True}, **extra, **kw)  # fmt: skip
+    a = root.create_array(
+        name,
+        shape=data.shape,
+        chunks=kw.pop("chunks", (CT, 40, 40)),
+        dtype="f4",
+        fill_value=fill,
+        config={"write_empty_chunks": True},
+        **extra,
+        **kw,
+    )
     a[:] = data
     textra = {"dimension_names": ("time",)} if fmt == 3 else {}
     t = root.create_array("time", shape=(nt,), chunks=(nt,), dtype="i8", **textra)
@@ -318,7 +326,9 @@ def test_array_missing_from_consolidated_metadata_is_still_found(tmp_path, fmt):
     p = write(tmp_path / "s", fmt)
     if fmt == 3:
         zarr.consolidate_metadata(p)
-    late = zarr.open_group(p, mode="a", use_consolidated=False).create_array("late", shape=(4,), chunks=(2,), dtype="f4")
+    late = zarr.open_group(p, mode="a", use_consolidated=False).create_array(
+        "late", shape=(4,), chunks=(2,), dtype="f4"
+    )
     late[:] = 1
     assert {a.name for a in checkup(str(p)).arrays} == {"tas", "time", "late"}
 
@@ -341,7 +351,8 @@ def test_quiet_places_without_time_are_a_note(tmp_path):
     data = np.random.default_rng(0).normal(280, 10, (800, 800)).astype("f4")
     data[:200, :200] = 0
     a = zarr.open_group(p, mode="w", zarr_format=3).create_array(
-        "rain", shape=data.shape, chunks=(100, 40), dtype="f4", dimension_names=("y", "x"), fill_value=np.nan)  # fmt: skip
+        "rain", shape=data.shape, chunks=(100, 40), dtype="f4", dimension_names=("y", "x"), fill_value=np.nan
+    )
     a[:] = data
     r = checkup(str(p))
     assert found(r, "rain")["small"].level == "note"
@@ -533,7 +544,8 @@ def test_dip_in_the_same_season_every_year_is_fine(tmp_path):
 def test_gap_in_time_with_more_chunks_in_space(tmp_path, dim):
     p = tmp_path / "s"
     a = zarr.open_group(p, mode="w", zarr_format=3).create_array(
-        "tas", shape=(12, 320, 20), chunks=(1, 20, 20), dtype="f4", dimension_names=(dim, "y", "x"))  # fmt: skip
+        "tas", shape=(12, 320, 20), chunks=(1, 20, 20), dtype="f4", dimension_names=(dim, "y", "x")
+    )
     a[:] = np.random.default_rng(0).normal(size=a.shape)
     for f in (p / "tas" / "c" / "7").rglob("0"):
         if f.is_file():
@@ -584,10 +596,18 @@ def test_damaged_metadata_is_reported(tmp_path, fmt, text):
 
 
 @both
-@pytest.mark.parametrize("shape, chunks", [
-    ([200, 40, 40], [10]), ([200, 40, 40], [0, 40, 40]), ([200, 40, 40], [-10, 40, 40]), ([200, 40, 40], ["10", 40, 40]),
-    ([-200, 40, 40], [10, 40, 40]), ("abc", [10, 40, 40]), (None, [10, 40, 40]),
-])  # fmt: skip
+@pytest.mark.parametrize(
+    "shape, chunks",
+    [
+        ([200, 40, 40], [10]),
+        ([200, 40, 40], [0, 40, 40]),
+        ([200, 40, 40], [-10, 40, 40]),
+        ([200, 40, 40], ["10", 40, 40]),
+        ([-200, 40, 40], [10, 40, 40]),
+        ("abc", [10, 40, 40]),
+        (None, [10, 40, 40]),
+    ],
+)
 def test_shape_and_chunks_that_do_not_fit(tmp_path, fmt, shape, chunks):
     """Only this array is skipped, the others are still checked."""
     p = write(tmp_path / "s", fmt)
@@ -607,10 +627,18 @@ def test_shape_and_chunks_that_do_not_fit(tmp_path, fmt, shape, chunks):
 @both
 @pytest.mark.parametrize("chunk", [0, 1])
 def test_dimension_without_data_is_not_damaged(fmt, chunk):
-    doc = {"zarr_format": 2, "shape": [0], "chunks": [chunk], "dtype": "<f4"} if fmt == 2 else {
-        "zarr_format": 3, "shape": [0], "data_type": "float32", "codecs": [{"name": "bytes"}],
-        "chunk_grid": {"name": "regular", "configuration": {"chunk_shape": [chunk]}},
-        "chunk_key_encoding": {"name": "default"}}  # fmt: skip
+    doc = (
+        {"zarr_format": 2, "shape": [0], "chunks": [chunk], "dtype": "<f4"}
+        if fmt == 2
+        else {
+            "zarr_format": 3,
+            "shape": [0],
+            "data_type": "float32",
+            "codecs": [{"name": "bytes"}],
+            "chunk_grid": {"name": "regular", "configuration": {"chunk_shape": [chunk]}},
+            "chunk_key_encoding": {"name": "default"},
+        }
+    )
     assert parse_meta(doc, {}).shape == [0]
 
 
@@ -626,14 +654,26 @@ def test_unusable_dimension_names_are_left_out(tmp_path, fmt, dims):
     assert "dim0 70..79" in found(checkup(str(p)))["missing"].message
 
 
-@pytest.mark.parametrize("codecs, compressed", [
-    (["bytes"], False), (["bytes", "crc32c"], False), (["transpose", "bytes"], False),
-    (["bytes", "zstd"], True), (["numcodecs.pcodec"], True), (["sharding_indexed"], True),
-])  # fmt: skip
+@pytest.mark.parametrize(
+    "codecs, compressed",
+    [
+        (["bytes"], False),
+        (["bytes", "crc32c"], False),
+        (["transpose", "bytes"], False),
+        (["bytes", "zstd"], True),
+        (["numcodecs.pcodec"], True),
+        (["sharding_indexed"], True),
+    ],
+)
 def test_which_codecs_compress(codecs, compressed):
-    doc = {"zarr_format": 3, "shape": [10], "data_type": "float32", "chunk_key_encoding": {"name": "default"},
-           "chunk_grid": {"name": "regular", "configuration": {"chunk_shape": [5]}},
-           "codecs": [{"name": c, "configuration": {"chunk_shape": [5]}} for c in codecs]}  # fmt: skip
+    doc = {
+        "zarr_format": 3,
+        "shape": [10],
+        "data_type": "float32",
+        "chunk_key_encoding": {"name": "default"},
+        "chunk_grid": {"name": "regular", "configuration": {"chunk_shape": [5]}},
+        "codecs": [{"name": c, "configuration": {"chunk_shape": [5]}} for c in codecs],
+    }
     assert parse_meta(doc, {}).compressed is compressed
 
 
@@ -657,7 +697,9 @@ def test_uneven_chunks_are_not_called_fine(tmp_path):
 
 
 def test_item_size():
-    assert [item_size(x) for x in ("<f4", "float64", "|O", "<x9", "string", [["a", "<f4"]])] == [4, 8] + [None] * 4
+    assert [item_size(x) for x in ("<f4", "float64", "|O", "<x9", "string", [["a", "<f4"]])] == [4, 8] + [
+        None
+    ] * 4
     assert item_size({"name": "numpy.datetime64", "configuration": {"unit": "s", "scale_factor": 1}}) == 8
 
 
@@ -665,7 +707,9 @@ def test_consolidated_array_below_folders_without_metadata(tmp_path):
     p = tmp_path / "s"
     write(p / "a" / "b" / "c")
     doc = json.loads((p / "a" / "b" / "c" / ".zmetadata").read_text())
-    doc["metadata"] = {f"a/b/c/{k}": v for k, v in doc["metadata"].items() if "/" in k} | {".zgroup": {"zarr_format": 2}}
+    doc["metadata"] = {f"a/b/c/{k}": v for k, v in doc["metadata"].items() if "/" in k} | {
+        ".zgroup": {"zarr_format": 2}
+    }
     (p / ".zmetadata").write_text(json.dumps(doc))
     (p / ".zgroup").write_text('{"zarr_format": 2}')
     for f in (".zmetadata", ".zgroup", ".zattrs"):
@@ -690,20 +734,41 @@ PUBLIC = {"skip_signature": "true"}  # read without credentials
 OWN = {"endpoint": "https://s3.example.org", "virtual_hosted_style_request": "false"}  # S3 outside Amazon
 
 
-@pytest.mark.parametrize("target, options, kind, prefix, config", [
-    ("s3://b/x/y.zarr/", {}, "S3Store", "x/y.zarr", {}),
-    ("s3://b", {}, "S3Store", None, {}),
-    ("s3://b/x", {"anon": True, "region": "eu-1"}, "S3Store", "x", PUBLIC | {"region": "eu-1"}),
-    ("s3://b/x", {"endpoint": "https://s3.example.org"}, "S3Store", "x", OWN),
-    ("gs://b/x/y.zarr", {}, "GCSStore", "x/y.zarr", {}),
-    ("gs://b/x", {"anon": True}, "GCSStore", "x", PUBLIC),
-    ("https://storage.googleapis.com/b/x/y.zarr", {}, "GCSStore", "x/y.zarr", PUBLIC),
-    ("https://s3.example.org/b/x/y.zarr/", {}, "S3Store", "x/y.zarr", PUBLIC | OWN),
-    ("https://s3.example.org/b", {}, "S3Store", None, PUBLIC | OWN),
-    ("https://b.s3.eu-west-1.amazonaws.com/x/y.zarr", {}, "S3Store", "x/y.zarr", PUBLIC | {"region": "eu-west-1"}),
-    ("https://s3.eu-west-1.amazonaws.com/b/x/y.zarr", {}, "S3Store", "x/y.zarr", PUBLIC | {"region": "eu-west-1"}),
-    ("https://notamazonaws.com/b/x", {}, "S3Store", "x", PUBLIC | {"endpoint": "https://notamazonaws.com"}),
-])  # fmt: skip
+@pytest.mark.parametrize(
+    "target, options, kind, prefix, config",
+    [
+        ("s3://b/x/y.zarr/", {}, "S3Store", "x/y.zarr", {}),
+        ("s3://b", {}, "S3Store", None, {}),
+        ("s3://b/x", {"anon": True, "region": "eu-1"}, "S3Store", "x", PUBLIC | {"region": "eu-1"}),
+        ("s3://b/x", {"endpoint": "https://s3.example.org"}, "S3Store", "x", OWN),
+        ("gs://b/x/y.zarr", {}, "GCSStore", "x/y.zarr", {}),
+        ("gs://b/x", {"anon": True}, "GCSStore", "x", PUBLIC),
+        ("https://storage.googleapis.com/b/x/y.zarr", {}, "GCSStore", "x/y.zarr", PUBLIC),
+        ("https://s3.example.org/b/x/y.zarr/", {}, "S3Store", "x/y.zarr", PUBLIC | OWN),
+        ("https://s3.example.org/b", {}, "S3Store", None, PUBLIC | OWN),
+        (
+            "https://b.s3.eu-west-1.amazonaws.com/x/y.zarr",
+            {},
+            "S3Store",
+            "x/y.zarr",
+            PUBLIC | {"region": "eu-west-1"},
+        ),
+        (
+            "https://s3.eu-west-1.amazonaws.com/b/x/y.zarr",
+            {},
+            "S3Store",
+            "x/y.zarr",
+            PUBLIC | {"region": "eu-west-1"},
+        ),
+        (
+            "https://notamazonaws.com/b/x",
+            {},
+            "S3Store",
+            "x",
+            PUBLIC | {"endpoint": "https://notamazonaws.com"},
+        ),
+    ],
+)
 def test_address_opens_the_right_store(monkeypatch, target, options, kind, prefix, config):
     """Only opens the store, nothing is read over the network."""
     for name in [n for n in os.environ if n.startswith(("AWS_", "GOOGLE_"))]:
@@ -718,7 +783,8 @@ def test_address_opens_the_right_store(monkeypatch, target, options, kind, prefi
 def test_a_whole_member_or_level_is_missing(tmp_path, dim, kind):
     p = tmp_path / "s"
     a = zarr.open_group(p, mode="w", zarr_format=3).create_array(
-        "tas", shape=(20, 6, 40), chunks=(1, 1, 20), dtype="f4", dimension_names=("time", dim, "lon"))  # fmt: skip
+        "tas", shape=(20, 6, 40), chunks=(1, 1, 20), dtype="f4", dimension_names=("time", dim, "lon")
+    )
     a[:, :4] = np.random.default_rng(0).normal(size=(20, 4, 40))
     r = checkup(str(p))
     assert list(found(r)) == [kind] and r.needs_look == (kind == "layer")
@@ -729,7 +795,8 @@ def test_a_whole_member_or_level_is_missing(tmp_path, dim, kind):
 def test_land_next_to_a_missing_level(tmp_path):
     p = tmp_path / "s"
     a = zarr.open_group(p, mode="w", zarr_format=3).create_array(
-        "so", shape=(20, 5, 40), chunks=(1, 1, 20), dtype="f4", dimension_names=("time", "depth", "x"))  # fmt: skip
+        "so", shape=(20, 5, 40), chunks=(1, 1, 20), dtype="f4", dimension_names=("time", "depth", "x")
+    )
     a[:, :4] = np.random.default_rng(0).normal(size=(20, 4, 40))
     a[:, 0, :20] = 0
     f = found(checkup(str(p)), "so")
@@ -737,10 +804,37 @@ def test_land_next_to_a_missing_level(tmp_path):
 
 
 def test_layer_names():
-    for dim in ("ensemble_member", "member_id", "number", "realization", "lead_time", "prediction_timedelta", "level",
-                "lev", "plev", "olevel", "deptht", "isobaricInhPa", "pressure_level", "soil_layer"):  # fmt: skip
+    for dim in (
+        "ensemble_member",
+        "member_id",
+        "number",
+        "realization",
+        "lead_time",
+        "prediction_timedelta",
+        "level",
+        "lev",
+        "plev",
+        "olevel",
+        "deptht",
+        "isobaricInhPa",
+        "pressure_level",
+        "soil_layer",
+    ):
         assert LAYER.search(dim), dim
-    for dim in ("time", "lat", "longitude", "x", "y", "ncells", "nlat", "i", "j", "station", "density", "dim0"):
+    for dim in (
+        "time",
+        "lat",
+        "longitude",
+        "x",
+        "y",
+        "ncells",
+        "nlat",
+        "i",
+        "j",
+        "station",
+        "density",
+        "dim0",
+    ):
         assert not LAYER.search(dim), dim
 
 
@@ -765,10 +859,20 @@ def test_uncompressed_chunk_of_the_wrong_size(tmp_path, fmt, longer):
 
 
 def test_stored_size():
-    p3 = {"zarr_format": 3, "shape": [8], "data_type": "float32", "chunk_key_encoding": {"name": "default"},
-          "chunk_grid": {"name": "regular", "configuration": {"chunk_shape": [4]}}}  # fmt: skip
-    sizes = {("bytes",): 16, ("transpose", "bytes"): 16, ("bytes", "crc32c"): 20, ("bytes", "zstd"): None,
-             ("bytes", "numcodecs.shuffle"): None}  # fmt: skip
+    p3 = {
+        "zarr_format": 3,
+        "shape": [8],
+        "data_type": "float32",
+        "chunk_key_encoding": {"name": "default"},
+        "chunk_grid": {"name": "regular", "configuration": {"chunk_shape": [4]}},
+    }
+    sizes = {
+        ("bytes",): 16,
+        ("transpose", "bytes"): 16,
+        ("bytes", "crc32c"): 20,
+        ("bytes", "zstd"): None,
+        ("bytes", "numcodecs.shuffle"): None,
+    }
     for codecs, size in sizes.items():
         assert parse_meta(p3 | {"codecs": [{"name": c} for c in codecs]}, {}).stored == size
     assert parse_meta(p3 | {"data_type": "string", "codecs": [{"name": "vlen-utf8"}]}, {}).stored is None
@@ -847,7 +951,9 @@ def test_damaged_array_without_metadata_at_the_root(tmp_path, capsys):
     (tmp_path / "s" / "tas").mkdir(parents=True)
     (tmp_path / "s" / "tas" / "zarr.json").write_text("{")
     r = checkup(str(tmp_path / "s"))
-    assert [f.kind for f in r.findings if f.kind != "no-arrays"] == ["damaged"] and "tas" in r.findings[0].message
+    assert [f.kind for f in r.findings if f.kind != "no-arrays"] == ["damaged"] and "tas" in r.findings[
+        0
+    ].message
     assert main([str(tmp_path / "s")]) == 1 and "metadata of tas" in capsys.readouterr().out
     # A folder that has nothing to do with Zarr is still refused.
     (tmp_path / "other").mkdir()

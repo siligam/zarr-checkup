@@ -19,11 +19,29 @@ MIN_COMPARE = 10  # chunks needed at one position before sizes are compared
 MIN_RAW = 10_000  # bytes; the size of smaller chunks says nothing
 CONSTANT = 0.01  # stored/raw size below this: the chunk is probably one repeated value
 DIP = 0.05  # a single step must be this much smaller than its neighbours to be mentioned
-SPACE = {"x", "y", "z", "lat", "lon", "latitude", "longitude", "rlat", "rlon", "level", "lev", "plev", "cell", "nlat", "nlon"}
+SPACE = {
+    "x",
+    "y",
+    "z",
+    "lat",
+    "lon",
+    "latitude",
+    "longitude",
+    "rlat",
+    "rlon",
+    "level",
+    "lev",
+    "plev",
+    "cell",
+    "nlat",
+    "nlon",
+}
 # Dimensions that count separate fields. Land can't explain that a whole one is missing.
 LAYER = re.compile(
     r"^(o?lev|plev|depth|height|pressure|isobar|soil|layer|ens|realiz|init|scenario|model$|number$|step$)"
-    r"|member|lead|prediction_timedelta|_level$|_layer$", re.IGNORECASE)  # fmt: skip
+    r"|member|lead|prediction_timedelta|_level$|_layer$",
+    re.IGNORECASE,
+)
 
 
 def ranges(numbers) -> list[tuple[int, int]]:
@@ -129,7 +147,9 @@ class Compared:
     by_time: np.ndarray  # order of the chunks: by place, then step
 
 
-def check_array(name: str, meta: Meta, sizes: dict[str, int], small: float = 0.5, coord_of=None) -> ArrayReport:
+def check_array(
+    name: str, meta: Meta, sizes: dict[str, int], small: float = 0.5, coord_of=None
+) -> ArrayReport:
     grid = [math.ceil(s / c) if c else 0 for s, c in zip(meta.shape, meta.chunks)]
     expected = math.prod(grid)
     idx, size = parse_keys(sizes, meta)
@@ -139,20 +159,30 @@ def check_array(name: str, meta: Meta, sizes: dict[str, int], small: float = 0.5
     rep = ArrayReport(name or "/", list(meta.shape), list(meta.chunks), expected, len(idx), meta.sharded)
     what = "shards" if meta.sharded else "chunks"
     if outside:
-        rep.add("check", "outside", f"{count(outside, what, 'lie')} outside the shape (left over from a resize?)")
+        rep.add(
+            "check", "outside", f"{count(outside, what, 'lie')} outside the shape (left over from a resize?)"
+        )
     if not expected:
         return rep
     rep.missing = gaps(idx, grid)
     if not len(idx):
         # Scalars such as spatial_ref often carry only attributes.
-        rep.add("check" if grid else "note", "empty", f"none of the {expected} {what} exist; "
-                "everything reads as the fill value")  # fmt: skip
+        rep.add(
+            "check" if grid else "note",
+            "empty",
+            f"none of the {expected} {what} exist; everything reads as the fill value",
+        )
         return rep
     if (zero := size == 0).any():
         rep.add("check", "zero-bytes", f"{count(int(zero.sum()), what, 'have')} a size of 0 bytes", idx[zero])
     if meta.stored and (wrong := (size > 0) & (size != meta.stored)).any():
-        rep.add("check", "wrong-size", f"{count(int(wrong.sum()), what, 'have')} the wrong size: without compression "
-                f"each needs exactly {meta.stored} bytes", idx[wrong])  # fmt: skip
+        rep.add(
+            "check",
+            "wrong-size",
+            f"{count(int(wrong.sum()), what, 'have')} the wrong size: without compression "
+            f"each needs exactly {meta.stored} bytes",
+            idx[wrong],
+        )
     if not grid:
         return rep
 
@@ -203,8 +233,11 @@ def check_missing(rep: ArrayReport, layout: Layout, step, used: int, places: int
     """Missing chunks. Positions that were never written (land in an ocean field) are kept apart from gaps."""
     what = layout.what
     if never := places - used:
-        rep.add("note", "never-written", f"{never} of {places} positions have no {what} at any "
-                f"{layout.dim} (often on purpose, e.g. land)")  # fmt: skip
+        rep.add(
+            "note",
+            "never-written",
+            f"{never} of {places} positions have no {what} at any {layout.dim} (often on purpose, e.g. land)",
+        )
     absent = used - np.bincount(step, minlength=layout.steps)
     if not (missing := int(absent.sum())):
         return
@@ -215,13 +248,22 @@ def check_missing(rep: ArrayReport, layout: Layout, step, used: int, places: int
     first = int(np.flatnonzero(absent)[0])
     start = first * layout.chunk
     today = datetime.now(UTC).strftime("%Y-%m-%d")
-    ahead = when is not None and start < len(when) and when[start][:10] > today and (absent[first + 1 :] == used).all()
+    ahead = (
+        when is not None
+        and start < len(when)
+        and when[start][:10] > today
+        and (absent[first + 1 :] == used).all()
+    )
     bits = [layout.where(whole)] if len(whole) else []
     if len(part):
         bits.append("partly: " + layout.where(part))
-    rep.add("note" if ahead else "check", "missing", ("all in the future: " if ahead else "") +
-            f"{missing} of {total} {what} missing ({100 * missing / total:.1f} %), "
-            f"they read as the fill value: {'; '.join(bits)}")  # fmt: skip
+    rep.add(
+        "note" if ahead else "check",
+        "missing",
+        ("all in the future: " if ahead else "")
+        + f"{missing} of {total} {what} missing ({100 * missing / total:.1f} %), "
+        f"they read as the fill value: {'; '.join(bits)}",
+    )
 
 
 def check_all_tiny(rep: ArrayReport, layout: Layout, c: Sizes) -> bool:
@@ -232,8 +274,13 @@ def check_all_tiny(rep: ArrayReport, layout: Layout, c: Sizes) -> bool:
     same = np.unique(c.size, return_counts=True)[1].max() / len(c.size)
     tiny = f"{layout.what} are tiny (median {np.median(c.size):.0f} bytes for {c.raw} bytes of data)"
     if same > 0.95:
-        rep.add("check", "constant", f"the {tiny} and {100 * same:.0f} % have the same size: "
-                "probably one repeated value such as NaN or 0", c.at)  # fmt: skip
+        rep.add(
+            "check",
+            "constant",
+            f"the {tiny} and {100 * same:.0f} % have the same size: "
+            "probably one repeated value such as NaN or 0",
+            c.at,
+        )
     else:
         rep.add("note", "sparse", f"the {tiny} but differ in size: probably a mostly constant field", c.at)
     return True
@@ -260,7 +307,9 @@ def compare(c: Sizes, small: float) -> Compared:
     # The two groups must be clearly apart, not one field that hovers around the limit (light rain).
     largest_flat = np.zeros(places)
     np.maximum.at(largest_flat, g[flat], s[flat])
-    usual_full = np.bincount(g[~flat], s[~flat], places) / np.maximum(np.bincount(g[~flat], minlength=places), 1)
+    usual_full = np.bincount(g[~flat], s[~flat], places) / np.maximum(
+        np.bincount(g[~flat], minlength=places), 1
+    )
     long_gap = (count >= MIN_COMPARE) & (median < CONSTANT * c.raw) & (turns >= 1) & (turns <= 2)
     long_gap &= largest_flat < small * usual_full
     return Compared(ok, low, flat, long_gap, by_time)
@@ -270,21 +319,40 @@ def check_nearly_empty(rep: ArrayReport, layout: Layout, c: Sizes, compared: Com
     """Chunks much smaller than the usual size at their place."""
     what, low, flat = layout.what, compared.low, compared.flat
     if not layout.in_space and (hit := compared.long_gap[c.group] & flat).any():
-        rep.add("check", "long-gap", f"{count(int(hit.sum()), what)} in one long stretch {'is' if hit.sum() == 1 else 'are'} nearly empty, the others at "
-                f"their position are not: {layout.where(c.step[hit])}", c.at[hit])  # fmt: skip
+        rep.add(
+            "check",
+            "long-gap",
+            f"{count(int(hit.sum()), what)} in one long stretch {'is' if hit.sum() == 1 else 'are'} nearly empty, the others at "
+            f"their position are not: {layout.where(c.step[hit])}",
+            c.at[hit],
+        )
     every_year = np.zeros(len(c.size), dtype=bool)
     if (low & flat).any() and layout.year is not None:
         every_year = flat & seasonal(low, c.group, c.step, layout.year, layout.chunk, c.places, layout.steps)
     if (hit := low & flat & ~every_year).any():
-        rep.add("note" if layout.in_space else "check", "small", f"{count(int(hit.sum()), what, 'are')} nearly empty compared "
-                f"with others at their position, probably one repeated value: {layout.where(c.step[hit])}",
-                c.at[hit])  # fmt: skip
+        rep.add(
+            "note" if layout.in_space else "check",
+            "small",
+            f"{count(int(hit.sum()), what, 'are')} nearly empty compared "
+            f"with others at their position, probably one repeated value: {layout.where(c.step[hit])}",
+            c.at[hit],
+        )
     if every_year.any():
-        rep.add("note", "seasonal", f"{count(int(every_year.sum()), what, 'are')} nearly empty, but so are those of the same "
-                "season in other years (snow, sea ice, dry season)", c.at[every_year])  # fmt: skip
+        rep.add(
+            "note",
+            "seasonal",
+            f"{count(int(every_year.sum()), what, 'are')} nearly empty, but so are those of the same "
+            "season in other years (snow, sea ice, dry season)",
+            c.at[every_year],
+        )
     if (hit := low & ~flat).any():
-        rep.add("note", "smaller", f"{count(int(hit.sum()), what, 'are')} smaller than {100 * small:.0f} % of the usual size at "
-                f"their position (season, or partly empty): {layout.where(c.step[hit])}", c.at[hit])  # fmt: skip
+        rep.add(
+            "note",
+            "smaller",
+            f"{count(int(hit.sum()), what, 'are')} smaller than {100 * small:.0f} % of the usual size at "
+            f"their position (season, or partly empty): {layout.where(c.step[hit])}",
+            c.at[hit],
+        )
 
 
 def check_neighbours(rep: ArrayReport, layout: Layout, c: Sizes, compared: Compared) -> None:
@@ -299,10 +367,14 @@ def check_neighbours(rep: ArrayReport, layout: Layout, c: Sizes, compared: Compa
         for word, mask in month_edges(dates, layout.chunk, layout.steps):
             if got := dip_at(change, mask, clock):
                 typical, below, number = got
-                rep.add("check", "month-edge", f"the {layout.what} with the {word} time step of the month are smaller "
-                        f"than those before and after: {len(below)} of {number}, typically by "
-                        f"{100 * -math.expm1(typical):.1f} % ({layout.where(below)})",
-                        c.at[np.isin(c.step, below)])  # fmt: skip
+                rep.add(
+                    "check",
+                    "month-edge",
+                    f"the {layout.what} with the {word} time step of the month are smaller "
+                    f"than those before and after: {len(below)} of {number}, typically by "
+                    f"{100 * -math.expm1(typical):.1f} % ({layout.where(below)})",
+                    c.at[np.isin(c.step, below)],
+                )
                 change[mask] = np.nan  # already reported
     # Sizes go up and down by chance equally far, so a real dip goes clearly deeper than any step rises.
     highest = np.nanmax(change, initial=0)
@@ -312,6 +384,11 @@ def check_neighbours(rep: ArrayReport, layout: Layout, c: Sizes, compared: Compa
     if len(dip) and layout.year is not None:
         dip = dip[~yearly_dips(change, dip, layout.year, layout.chunk)]
     if len(dip):
-        rep.add("note", "dip", f"{count(len(dip), 'steps', 'are')} smaller than the steps before and after, by up to "
-                f"{100 * -math.expm1(change[dip].min()):.0f} % (partly empty, or packed differently): "
-                f"{layout.where(dip)}", c.at[np.isin(c.step, dip)])  # fmt: skip
+        rep.add(
+            "note",
+            "dip",
+            f"{count(len(dip), 'steps', 'are')} smaller than the steps before and after, by up to "
+            f"{100 * -math.expm1(change[dip].min()):.0f} % (partly empty, or packed differently): "
+            f"{layout.where(dip)}",
+            c.at[np.isin(c.step, dip)],
+        )

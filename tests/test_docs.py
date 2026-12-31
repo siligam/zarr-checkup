@@ -11,12 +11,17 @@ from zarr_checkup.cli import main
 
 ROOT = Path(__file__).parents[1]
 SRC = ROOT / "src" / "zarr_checkup"
-PAGES = {name: (ROOT / name).read_text("utf-8") for name in ("README.md", "docs/rules.md", "docs/reading-a-report.md")}
+PAGES = {
+    name: (ROOT / name).read_text("utf-8")
+    for name in ("README.md", "docs/rules.md", "docs/reading-a-report.md")
+}
 AGENTS = (ROOT / "AGENTS.md").read_text("utf-8")
 SNIPPETS = [
     pytest.param(re.sub("^" + indent, "", code, flags=re.MULTILINE), id=f"{name}-{i}")
     for name, text in PAGES.items()
-    for i, (indent, code) in enumerate(re.findall(r"^( *)```python\n(.*?)^ *```", text, re.DOTALL | re.MULTILINE))
+    for i, (indent, code) in enumerate(
+        re.findall(r"^( *)```python\n(.*?)^ *```", text, re.DOTALL | re.MULTILINE)
+    )
 ]
 
 
@@ -30,7 +35,12 @@ def example(tmp_path_factory):
 
 def findings_in_code() -> set[str]:
     """The second argument of every `rep.add(level, kind, ...)` and `Finding(level, kind, ...)`."""
-    calls = [n for p in SRC.glob("*.py") for n in ast.walk(ast.parse(p.read_text("utf-8"))) if isinstance(n, ast.Call)]
+    calls = [
+        n
+        for p in SRC.glob("*.py")
+        for n in ast.walk(ast.parse(p.read_text("utf-8")))
+        if isinstance(n, ast.Call)
+    ]
     named = [c for c in calls if getattr(c.func, "attr", getattr(c.func, "id", "")) in {"add", "Finding"}]
     return {c.args[1].value for c in named if len(c.args) > 1 and isinstance(c.args[1], ast.Constant)}
 
@@ -42,7 +52,9 @@ def test_every_finding_is_explained_and_every_explained_finding_exists():
 
 
 def test_readme_shows_what_the_example_prints(example, monkeypatch, capsys):
-    command, shown = re.search(r"^\$ zarr-checkup (.*?)\n(.*?)^```", PAGES["README.md"], re.DOTALL | re.MULTILINE).groups()
+    command, shown = re.search(
+        r"^\$ zarr-checkup (.*?)\n(.*?)^```", PAGES["README.md"], re.DOTALL | re.MULTILINE
+    ).groups()
     monkeypatch.chdir(example)
     assert main(command.split()) == 1
     seconds = re.compile(r"[\d.]+ s$", re.MULTILINE)
@@ -83,4 +95,6 @@ def test_links_between_the_pages_work():
             target = (ROOT / name).parent / file
             assert target.is_file(), f"{name}: {link}"
             headings = re.findall(r"^#+ (.+)", target.read_text("utf-8"), re.MULTILINE)
-            assert not heading or heading in {h.lower().replace(" ", "-") for h in headings}, f"{name}: {link}"
+            assert not heading or heading in {h.lower().replace(" ", "-") for h in headings}, (
+                f"{name}: {link}"
+            )

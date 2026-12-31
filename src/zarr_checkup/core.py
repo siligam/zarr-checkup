@@ -18,8 +18,15 @@ def first_line(e: Exception) -> str:
     return (str(e).strip() or type(e).__name__).splitlines()[0][:300]
 
 
-def checkup(target: str, *, arrays: list[str] | None = None, small: float = 0.5, workers: int = 16,
-            sample: int = 0, **store_args) -> Report:  # fmt: skip
+def checkup(
+    target: str,
+    *,
+    arrays: list[str] | None = None,
+    small: float = 0.5,
+    workers: int = 16,
+    sample: int = 0,
+    **store_args,
+) -> Report:
     """Check the store at `target` (folder, s3://, gs:// or https:// address of an S3/GCS bucket).
 
     With `sample`, up to that many chunks of each finding about sizes are read to see what they hold.
@@ -48,13 +55,23 @@ def checkup(target: str, *, arrays: list[str] | None = None, small: float = 0.5,
     for name, reason in sorted(damaged.items()):
         report.findings.append(Finding("check", "damaged", f"can't read the metadata of {name} ({reason})"))
     if gone:
-        report.findings.append(Finding("check", "gone", "in the consolidated metadata, but not in the store: "
-                               f"{', '.join(sorted(gone))}"))  # fmt: skip
+        report.findings.append(
+            Finding(
+                "check",
+                "gone",
+                f"in the consolidated metadata, but not in the store: {', '.join(sorted(gone))}",
+            )
+        )
     if not found:
         report.findings.append(Finding("check", "no-arrays", "the store has no arrays"))
     elif ".zgroup" in root_files and ".zmetadata" not in root_files:
-        report.findings.append(Finding("check", "not-consolidated", "no .zmetadata: over https the store may "
-                               "open as an empty dataset"))  # fmt: skip
+        report.findings.append(
+            Finding(
+                "check",
+                "not-consolidated",
+                "no .zmetadata: over https the store may open as an empty dataset",
+            )
+        )
     coord_of = coordinates(store)
     for name, (doc, attrs, files) in sorted(found.items()):
         group = name.rpartition("/")[0]

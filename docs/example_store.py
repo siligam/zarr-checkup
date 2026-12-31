@@ -1,6 +1,6 @@
 """Write the small store that is used in the README: three years of made-up daily data with planted faults.
 
-    uv run python docs/example_store.py example.zarr
+uv run python docs/example_store.py example.zarr
 """
 
 import sys
@@ -20,8 +20,15 @@ def main(path: str) -> None:
     time.attrs.update({"units": "days since 2001-01-01", "calendar": "noleap"})
 
     def variable(name, values):
-        array = root.create_array(name, shape=values.shape, chunks=FIVE_DAYS, dtype="f4", fill_value=np.nan,
-                                  dimension_names=["time", "lat", "lon"], config={"write_empty_chunks": True})  # fmt: skip
+        array = root.create_array(
+            name,
+            shape=values.shape,
+            chunks=FIVE_DAYS,
+            dtype="f4",
+            fill_value=np.nan,
+            dimension_names=["time", "lat", "lon"],
+            config={"write_empty_chunks": True},
+        )
         array[:] = values
 
     def noise(mean, spread):

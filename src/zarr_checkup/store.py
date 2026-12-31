@@ -36,8 +36,14 @@ def open_store(target: str, anon: bool = False, endpoint: str | None = None, reg
         bucket, _, prefix = path.partition("/")
         if u.netloc == "storage.googleapis.com":
             return GCSStore(bucket, prefix=prefix or None, skip_signature=True)
-        return S3Store(bucket, prefix=prefix or None, endpoint=f"https://{u.netloc}", skip_signature=True,
-                       virtual_hosted_style_request=False, **extra)  # fmt: skip
+        return S3Store(
+            bucket,
+            prefix=prefix or None,
+            endpoint=f"https://{u.netloc}",
+            skip_signature=True,
+            virtual_hosted_style_request=False,
+            **extra,
+        )
     if anon:
         extra["skip_signature"] = True
     if u.scheme == "gs":
@@ -60,15 +66,19 @@ def _cuts(meta: Meta, parts: int) -> list[str]:
     if parts < 2 or total < 2:
         return []
     pick = np.unique(np.linspace(0, total - 1, min(total, 100 * parts)).astype(np.int64))
-    keys = sorted(meta.sep.join(([meta.lead] if meta.lead else []) + [str(i) for i in pos])
-                  for pos in zip(*(x.tolist() for x in np.unravel_index(pick, grid))))  # fmt: skip
+    keys = sorted(
+        meta.sep.join(([meta.lead] if meta.lead else []) + [str(i) for i in pos])
+        for pos in zip(*(x.tolist() for x in np.unravel_index(pick, grid)))
+    )
     return sorted({keys[i * len(keys) // parts] for i in range(1, parts)})
 
 
 def _list_part(store, name: str, after: str | None, until: str | None) -> dict[str, int]:
     """{key: size} of an array's objects with after < key <= until. S3 and GCS list in sorted order."""
     cut, out = len(name) + 1 if name else 0, {}
-    for page in obstore.list(store, name or None, offset=_join(name, after) if after else None, chunk_size=1000):
+    for page in obstore.list(
+        store, name or None, offset=_join(name, after) if after else None, chunk_size=1000
+    ):
         for o in page:
             key = o["path"][cut:]
             if until is not None and key > until:
@@ -84,7 +94,9 @@ def _known_arrays(store, root_files, damaged: dict[str, str]) -> set[str]:
             doc = json.loads(bytes(obstore.get(store, ".zmetadata").bytes()))["metadata"]
             return {k[: -len("/.zarray")] for k in doc if k.endswith("/.zarray")}
         if "zarr.json" in root_files:
-            doc = json.loads(bytes(obstore.get(store, "zarr.json").bytes())).get("consolidated_metadata") or {}
+            doc = (
+                json.loads(bytes(obstore.get(store, "zarr.json").bytes())).get("consolidated_metadata") or {}
+            )
             return {k for k, m in doc.get("metadata", {}).items() if m["node_type"] == "array"}
     except (KeyError, ValueError, AttributeError, TypeError) as e:
         # Look through the folders instead. Damage in a zarr.json is found again when it is read as a node.
@@ -146,12 +158,17 @@ def find_arrays(store, pool, only: set[str] | None):
         for (name, _), got in zip(found, pool.map(lambda x: load(*x), found)):
             if got:
                 documents[name] = got
-        level = [(p, n) for p, n in following
-                 if not any(s == "" or p == s or p.startswith(s + "/") for s in [*documents, *damaged])]  # fmt: skip
+        level = [
+            (p, n)
+            for p, n in following
+            if not any(s == "" or p == s or p.startswith(s + "/") for s in [*documents, *damaged])
+        ]
 
     # Consolidated arrays below folders without metadata were not reached. What can't be read now is gone.
     rest = sorted(known - set(documents) - set(damaged))
-    for name, got in zip(rest, pool.map(load, rest, [".zarray" if ".zmetadata" in root_files else "zarr.json"] * len(rest))):
+    for name, got in zip(
+        rest, pool.map(load, rest, [".zarray" if ".zmetadata" in root_files else "zarr.json"] * len(rest))
+    ):
         if got:
             documents[name] = got
     gone = known - set(documents) - set(damaged)

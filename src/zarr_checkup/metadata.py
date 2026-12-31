@@ -45,7 +45,9 @@ def parse_meta(doc: dict, attrs: dict) -> Meta:
     except (KeyError, TypeError, AttributeError) as e:
         raise CheckupError(f"metadata incomplete or damaged ({type(e).__name__}: {e})") from e
     if not _fits(meta.shape, meta.chunks):
-        raise CheckupError(f"metadata damaged (shape {meta.shape} and chunks {meta.chunks} don't fit together)")
+        raise CheckupError(
+            f"metadata damaged (shape {meta.shape} and chunks {meta.chunks} don't fit together)"
+        )
     return meta
 
 
@@ -65,8 +67,17 @@ def _parse_meta(doc: dict, attrs: dict) -> Meta:
     if doc["zarr_format"] == 2:
         item = item_size(doc["dtype"])
         packed = doc.get("compressor") is not None or bool(doc.get("filters"))
-        return Meta(doc["shape"], doc["chunks"], item, packed, False, doc.get("dimension_separator", "."), "",
-                    _names(attrs.get("_ARRAY_DIMENSIONS")), stored=None if packed or not item else math.prod(doc["chunks"]) * item)  # fmt: skip
+        return Meta(
+            doc["shape"],
+            doc["chunks"],
+            item,
+            packed,
+            False,
+            doc.get("dimension_separator", "."),
+            "",
+            _names(attrs.get("_ARRAY_DIMENSIONS")),
+            stored=None if packed or not item else math.prod(doc["chunks"]) * item,
+        )
     if doc["chunk_grid"]["name"] != "regular":
         raise CheckupError(f"chunk grid '{doc['chunk_grid']['name']}' is not supported")
     item = item_size(doc["data_type"])
@@ -77,11 +88,21 @@ def _parse_meta(doc: dict, attrs: dict) -> Meta:
     # These codecs keep the size, only the checksum adds 4 bytes.
     plain = set(codecs) <= {"transpose", "bytes", "crc32c"}
     stored = math.prod(shape) * item + 4 * codecs.count("crc32c") if plain and item else None
-    return Meta(doc["shape"], shape, item, not plain, "sharding_indexed" in codecs,
-                enc.get("configuration", {}).get("separator", "/" if default else "."), "c" if default else "",
-                _names(doc.get("dimension_names")),
-                next((c["configuration"]["chunk_shape"] for c in doc["codecs"] if c["name"] == "sharding_indexed"),
-                     None), stored)  # fmt: skip
+    return Meta(
+        doc["shape"],
+        shape,
+        item,
+        not plain,
+        "sharding_indexed" in codecs,
+        enc.get("configuration", {}).get("separator", "/" if default else "."),
+        "c" if default else "",
+        _names(doc.get("dimension_names")),
+        next(
+            (c["configuration"]["chunk_shape"] for c in doc["codecs"] if c["name"] == "sharding_indexed"),
+            None,
+        ),
+        stored,
+    )
 
 
 def parse_keys(sizes: dict[str, int], meta: Meta) -> tuple[np.ndarray, np.ndarray]:
@@ -106,5 +127,9 @@ def main_axis(dims: list[str], grid: list[int]) -> int:
     if "time" in dims:
         return dims.index("time")
     # valid_time, time_counter, init_time; but not the forecast step (lead_time, prediction_timedelta).
-    named = [i for i, d in enumerate(dims) if "time" in d.lower() and "lead" not in d.lower() and "delta" not in d.lower()]
+    named = [
+        i
+        for i, d in enumerate(dims)
+        if "time" in d.lower() and "lead" not in d.lower() and "delta" not in d.lower()
+    ]
     return max(named or range(len(grid)), key=lambda i: grid[i])

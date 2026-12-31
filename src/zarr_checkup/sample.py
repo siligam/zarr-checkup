@@ -53,7 +53,9 @@ def classify(x: np.ndarray, fills: list) -> str:
 def lost_steps(x: np.ndarray, axis: int, fills: list) -> tuple[int, int]:
     """How many of the steps along `axis` hold only NaN or the fill value, and how many steps there are."""
     kinds = [classify(part, fills) for part in np.moveaxis(x, axis, 0)]
-    return sum(k == "all NaN" or k.startswith(("all fill value", "only NaN and fill")) for k in kinds), len(kinds)
+    return sum(k == "all NaN" or k.startswith(("all fill value", "only NaN and fill")) for k in kinds), len(
+        kinds
+    )
 
 
 def read_samples(store, found, reports: list[ArrayReport], number: int, pool) -> None:
@@ -95,7 +97,9 @@ def read_samples(store, found, reports: list[ArrayReport], number: int, pool) ->
                         finding.level = "check"
                 seen[text] = seen.get(text, 0) + 1
         except Exception as e:  # noqa: BLE001 - a chunk that can't be read is a result too
-            finding.sample = f"reading failed: {type(e).__name__}: {str(e).splitlines()[0][:200] if str(e) else ''}"
+            finding.sample = (
+                f"reading failed: {type(e).__name__}: {str(e).splitlines()[0][:200] if str(e) else ''}"
+            )
             finding.level = "check"
             return
         what = "shards" if rep.sharded else "chunks"

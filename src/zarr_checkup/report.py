@@ -38,7 +38,11 @@ class ArrayReport:
     missing: list[list[int]] = field(default_factory=list)
 
     def add(self, level, kind, message, idx=()):
-        pick = np.unique(np.linspace(0, len(idx) - 1, min(len(idx), MAX_EXAMPLES)).astype(int)) if len(idx) else []
+        pick = (
+            np.unique(np.linspace(0, len(idx) - 1, min(len(idx), MAX_EXAMPLES)).astype(int))
+            if len(idx)
+            else []
+        )
         self.findings.append(Finding(level, kind, message, [idx[i].tolist() for i in pick]))
 
 
@@ -50,7 +54,9 @@ class Report:
     arrays: list[ArrayReport]
     findings: list[Finding] = field(default_factory=list)
     version: str = field(default_factory=lambda: version("zarr-checkup"))
-    checked: str = field(default_factory=lambda: datetime.now(UTC).isoformat(timespec="seconds"))  # UTC, when the listing was done
+    checked: str = field(
+        default_factory=lambda: datetime.now(UTC).isoformat(timespec="seconds")
+    )  # UTC, when the listing was done
 
     @property
     def needs_look(self) -> bool:
@@ -66,14 +72,20 @@ def count(n: int, things: str, verb: str = "") -> str:
 
 
 def to_text(report: Report, verbose: bool = False) -> str:
-    lines = [report.store, f"{count(len(report.arrays), 'arrays')}, {count(report.objects, 'objects')}, {report.seconds} s", ""]
+    lines = [
+        report.store,
+        f"{count(len(report.arrays), 'arrays')}, {count(report.objects, 'objects')}, {report.seconds} s",
+        "",
+    ]
     lines += [f"  {f.level.upper():5} {f.message}" for f in report.findings]
     clean, same = 0, {}
     for a in report.arrays:
         if a.findings or verbose:
             head = f"{a.present}/{a.expected} {'shards' if a.sharded else 'chunks'}"
-            body = tuple(f"  {f.level.upper():5} {f.message}" + (f"\n        -> {f.sample}" if f.sample else "")
-                         for f in a.findings)  # fmt: skip
+            body = tuple(
+                f"  {f.level.upper():5} {f.message}" + (f"\n        -> {f.sample}" if f.sample else "")
+                for f in a.findings
+            )
             same.setdefault((head, body), []).append(a.name)
         else:
             clean += 1
@@ -83,5 +95,8 @@ def to_text(report: Report, verbose: bool = False) -> str:
         lines.append(f"{count(clean, 'arrays')}: nothing unusual")
     if any(a.sharded for a in report.arrays):
         lines.append("Sharded arrays: only whole shards were checked, not the chunks inside them.")
-    lines += ["", "Worth a look (CHECK), a person has to decide." if report.needs_look else "Nothing to look at."]
+    lines += [
+        "",
+        "Worth a look (CHECK), a person has to decide." if report.needs_look else "Nothing to look at.",
+    ]
     return "\n".join(lines)

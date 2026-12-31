@@ -19,23 +19,8 @@ MIN_COMPARE = 10  # chunks needed at one position before sizes are compared
 MIN_RAW = 10_000  # bytes; the size of smaller chunks says nothing
 CONSTANT = 0.01  # stored/raw size below this: the chunk is probably one repeated value
 DIP = 0.05  # a single step must be this much smaller than its neighbours to be mentioned
-SPACE = {
-    "x",
-    "y",
-    "z",
-    "lat",
-    "lon",
-    "latitude",
-    "longitude",
-    "rlat",
-    "rlon",
-    "level",
-    "lev",
-    "plev",
-    "cell",
-    "nlat",
-    "nlon",
-}
+SPACE = {"x", "y", "lat", "lon", "latitude", "longitude", "rlat", "rlon", "nlat", "nlon", "cell"}
+SPACE |= {"z", "level", "lev", "plev"}
 # Dimensions that count separate fields. Land can't explain that a whole one is missing.
 LAYER = re.compile(
     r"^(o?lev|plev|depth|height|pressure|isobar|soil|layer|ens|realiz|init|scenario|model$|number$|step$)"

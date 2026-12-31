@@ -1,6 +1,6 @@
 """Write the small store that is used in the README: three years of made-up daily data with planted faults.
 
-uv run python docs/example_store.py example.zarr
+Usage: uv run python docs/example_store.py example.zarr
 """
 
 import sys

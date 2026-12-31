@@ -132,7 +132,7 @@ class Compared:
 def check_array(name: str, meta: Meta, sizes: dict[str, int], small: float = 0.5, coord_of=None) -> ArrayReport:
     grid = [math.ceil(s / c) if c else 0 for s, c in zip(meta.shape, meta.chunks)]
     expected = math.prod(grid)
-    idx, size, _ = parse_keys(sizes, meta)
+    idx, size = parse_keys(sizes, meta)
     inside = (idx < np.array(grid, dtype=np.int64)).all(axis=1)
     outside = int((~inside).sum())
     idx, size = idx[inside], size[inside]

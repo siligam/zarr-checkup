@@ -33,7 +33,7 @@ Issues = "https://github.com/siligam/zarr-checkup/issues"
 zarr-checkup = "zarr_checkup.cli:main"
 
 [dependency-groups]
-dev = ["pytest", "ruff", "ty>=1.5"]
+dev = ["pytest", "ruff", "ty>=1.5", "xarray"]
 
 [tool.ruff]
 line-length = 110

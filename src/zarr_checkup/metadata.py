@@ -84,9 +84,9 @@ def _parse_meta(doc: dict, attrs: dict) -> Meta:
                      None), stored)  # fmt: skip
 
 
-def parse_keys(sizes: dict[str, int], meta: Meta) -> tuple[np.ndarray, np.ndarray, int]:
-    """Chunk positions, their sizes, and the number of objects that are not chunks of this array."""
-    ndim, idx, size, other = len(meta.shape), [], [], 0
+def parse_keys(sizes: dict[str, int], meta: Meta) -> tuple[np.ndarray, np.ndarray]:
+    """Chunk positions and their sizes. Objects that are not chunks of this array are left out."""
+    ndim, idx, size = len(meta.shape), [], []
     for key, n in sizes.items():
         if key in META:
             continue
@@ -98,9 +98,7 @@ def parse_keys(sizes: dict[str, int], meta: Meta) -> tuple[np.ndarray, np.ndarra
         if len(parts) == ndim and all(p.isascii() and p.isdecimal() for p in parts):
             idx.append([min(int(p), LARGEST) for p in parts])
             size.append(n)
-        else:
-            other += 1
-    return np.array(idx, dtype=np.int64).reshape(len(idx), ndim), np.array(size, dtype=np.int64), other
+    return np.array(idx, dtype=np.int64).reshape(len(idx), ndim), np.array(size, dtype=np.int64)
 
 
 def main_axis(dims: list[str], grid: list[int]) -> int:

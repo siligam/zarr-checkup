@@ -24,10 +24,11 @@ pages with the code.
 ```sh
 uv run pytest
 uv run ruff check
+uv run ruff format         # CI fails if this changes a file
 uv run ty check src
 ```
 
-CI runs all three, the tests on every supported Python version, and tries the built package with the oldest dependencies
+CI runs all four, the tests on every supported Python version, and tries the built package with the oldest dependencies
 that `pyproject.toml` allows.
 
 ## Rules

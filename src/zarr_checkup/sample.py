@@ -53,9 +53,8 @@ def classify(x: np.ndarray, fills: list) -> str:
 def lost_steps(x: np.ndarray, axis: int, fills: list) -> tuple[int, int]:
     """How many of the steps along `axis` hold only NaN or the fill value, and how many steps there are."""
     kinds = [classify(part, fills) for part in np.moveaxis(x, axis, 0)]
-    return sum(k == "all NaN" or k.startswith(("all fill value", "only NaN and fill")) for k in kinds), len(
-        kinds
-    )
+    lost = sum(k == "all NaN" or k.startswith(("all fill value", "only NaN and fill")) for k in kinds)
+    return lost, len(kinds)
 
 
 def read_samples(store, found, reports: list[ArrayReport], number: int, pool) -> None:

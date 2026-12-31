@@ -54,9 +54,8 @@ class Report:
     arrays: list[ArrayReport]
     findings: list[Finding] = field(default_factory=list)
     version: str = field(default_factory=lambda: version("zarr-checkup"))
-    checked: str = field(
-        default_factory=lambda: datetime.now(UTC).isoformat(timespec="seconds")
-    )  # UTC, when the listing was done
+    # UTC, when the listing was done.
+    checked: str = field(default_factory=lambda: datetime.now(UTC).isoformat(timespec="seconds"))
 
     @property
     def needs_look(self) -> bool:

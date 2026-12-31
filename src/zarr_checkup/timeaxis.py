@@ -104,9 +104,8 @@ def dip_at(change, mask, clock) -> tuple[float, np.ndarray, int] | None:
     if len(inside) < MIN_MONTHS or len(others) < 20:
         return None
     typical = np.median(inside)
-    noise = (
-        1.2533 * 1.4826 * np.median(np.abs(others)) / math.sqrt(len(inside))
-    )  # of a median of that many steps
+    # The noise of a median of that many steps.
+    noise = 1.2533 * 1.4826 * np.median(np.abs(others)) / math.sqrt(len(inside))
     if typical > math.log(1 - MONTH_DIP) or typical > -8 * noise or (inside < 0).mean() < 0.8:
         return None
     return float(typical), np.flatnonzero(mask & (x < 0)), len(inside)

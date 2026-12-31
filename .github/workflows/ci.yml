@@ -31,3 +31,16 @@ jobs:
           python-version: "3.12"
       - run: uv run --locked ruff check
       - run: uv run --locked ty check src
+      # The tests use the source tree. This finds what is missing from the package itself, and tries it with the
+      # oldest dependencies that pyproject.toml allows.
+      - name: Run the README example with the built package
+        run: |
+          uv build --out-dir "$RUNNER_TEMP/dist"
+          uv venv "$RUNNER_TEMP/clean"
+          uv pip install --python "$RUNNER_TEMP/clean/bin/python" --resolution lowest-direct -r pyproject.toml
+          uv pip install --python "$RUNNER_TEMP/clean/bin/python" "$RUNNER_TEMP"/dist/*.whl
+          cp docs/example_store.py "$RUNNER_TEMP"
+          cd "$RUNNER_TEMP"
+          clean/bin/python example_store.py example.zarr
+          clean/bin/zarr-checkup example.zarr --sample 2 | tee report.txt || test $? -eq 1  # 1: something to look at
+          grep "6 of 219 chunks missing" report.txt

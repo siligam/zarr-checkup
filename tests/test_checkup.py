@@ -1,6 +1,7 @@
 """Stores with planted faults: each test breaks one thing and expects exactly that finding."""
 
 import json
+import os
 from datetime import UTC, datetime, timedelta
 from importlib.metadata import version
 
@@ -14,7 +15,7 @@ from zarr_checkup.metadata import item_size, main_axis, parse_meta
 from zarr_checkup.report import CheckupError, count
 from zarr_checkup.rules import LAYER, MIN_RAW, gaps, ranges
 from zarr_checkup.sample import classify, fill_values
-from zarr_checkup.store import _cuts, _list_part
+from zarr_checkup.store import _cuts, _list_part, open_store
 from zarr_checkup.timeaxis import beside
 
 NT, CT = 200, 10  # 20 chunks in time
@@ -683,6 +684,34 @@ def test_bad_arguments(tmp_path, capsys, args):
 def test_address_that_cannot_be_opened(capsys, args):
     assert main(args) == 2
     assert "can't open" in capsys.readouterr().err
+
+
+PUBLIC = {"skip_signature": "true"}  # read without credentials
+OWN = {"endpoint": "https://s3.example.org", "virtual_hosted_style_request": "false"}  # S3 outside Amazon
+
+
+@pytest.mark.parametrize("target, options, kind, prefix, config", [
+    ("s3://b/x/y.zarr/", {}, "S3Store", "x/y.zarr", {}),
+    ("s3://b", {}, "S3Store", None, {}),
+    ("s3://b/x", {"anon": True, "region": "eu-1"}, "S3Store", "x", PUBLIC | {"region": "eu-1"}),
+    ("s3://b/x", {"endpoint": "https://s3.example.org"}, "S3Store", "x", OWN),
+    ("gs://b/x/y.zarr", {}, "GCSStore", "x/y.zarr", {}),
+    ("gs://b/x", {"anon": True}, "GCSStore", "x", PUBLIC),
+    ("https://storage.googleapis.com/b/x/y.zarr", {}, "GCSStore", "x/y.zarr", PUBLIC),
+    ("https://s3.example.org/b/x/y.zarr/", {}, "S3Store", "x/y.zarr", PUBLIC | OWN),
+    ("https://s3.example.org/b", {}, "S3Store", None, PUBLIC | OWN),
+    ("https://b.s3.eu-west-1.amazonaws.com/x/y.zarr", {}, "S3Store", "x/y.zarr", PUBLIC | {"region": "eu-west-1"}),
+    ("https://s3.eu-west-1.amazonaws.com/b/x/y.zarr", {}, "S3Store", "x/y.zarr", PUBLIC | {"region": "eu-west-1"}),
+    ("https://notamazonaws.com/b/x", {}, "S3Store", "x", PUBLIC | {"endpoint": "https://notamazonaws.com"}),
+])  # fmt: skip
+def test_address_opens_the_right_store(monkeypatch, target, options, kind, prefix, config):
+    """Only opens the store, nothing is read over the network."""
+    for name in [n for n in os.environ if n.startswith(("AWS_", "GOOGLE_"))]:
+        monkeypatch.delenv(name)  # obstore reads its settings from there too
+    store = open_store(target, **options)
+    assert (type(store).__name__, store.prefix, store.config["bucket"]) == (kind, prefix, "b")
+    assert {k: store.config.get(k) for k in config} == config
+    assert ("skip_signature" in store.config) == ("skip_signature" in config)
 
 
 @pytest.mark.parametrize("dim, kind", [("member", "layer"), ("plev", "layer"), ("lat", "never-written")])

@@ -1,0 +1,37 @@
+name: Web page tests
+
+# Tries the page in Chrome with the newest release from PyPI. It reads public stores and loads Pyodide from a CDN, so it
+# can fail without a fault of ours. Keep it out of the required checks.
+on:
+  schedule:
+    - cron: "43 5 * * 1"  # Mondays, 05:43 UTC
+  pull_request:
+    paths: ["web/**", ".github/workflows/page-tests.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  chrome:
+    runs-on: ubuntu-24.04  # has Chrome
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
+        with:
+          python-version: "3.12"
+      - name: Get the release
+        run: |
+          pip download --no-deps -d dist zarr-checkup
+          cp dist/zarr_checkup-*.whl web/zarr_checkup.whl
+      - name: Check the two example stores from the command line
+        run: |
+          check() { uvx --from dist/*.whl zarr-checkup --anon --json "$@" || test $? -eq 1; }  # 1: something to look at
+          check gs://cmip6/CMIP6/CMIP/MPI-M/MPI-ESM1-2-LR/historical/r1i1p1f1/Amon/pr/gn/v20190710 > cmip6.json
+          check --region us-west-1 s3://hrrrzarr/sfc/20210601/20210601_12z_anl.zarr/1000mb > hrrr.json
+      - name: The page gives the same reports
+        run: uv run --no-project --with playwright python web/test_page.py same cmip6.json hrrr.json
+      - name: Wrong addresses, a broken listing, Stop, an old browser
+        if: always()
+        run: uv run --no-project --with playwright python web/test_page.py faults

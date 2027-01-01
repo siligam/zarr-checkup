@@ -8,3 +8,7 @@ Needs a browser with JSPI. `--sample` is not offered.
     python3 -m http.server -d web --bind 127.0.0.1 8000
 
 `test_page.py` compares the page with reports from `zarr-checkup --json`, and tries wrong addresses, a broken listing and Stop.
+
+Online at https://siligam.github.io/zarr-checkup/: `page.yml` publishes this folder from `main` together with the newest
+release from PyPI. So a change here must work with that release, and a change in the package reaches the page with the
+next one. `page-tests.yml` runs the tests every Monday and on pull requests that touch this folder.

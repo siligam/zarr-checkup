@@ -1,0 +1,48 @@
+name: Web page
+
+# Puts web/ on GitHub Pages, with the newest release from PyPI (not the code on main).
+on:
+  push:
+    branches: [main]
+    paths: ["web/**", ".github/workflows/page.yml"]
+  workflow_run:  # after a release
+    workflows: [Publish]
+    types: [completed]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pages
+
+jobs:
+  deploy:
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-24.04
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    permissions:
+      contents: read
+      pages: write
+      id-token: write  # GitHub Pages checks that the page comes from this workflow
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - name: Get the release
+        env:
+          TAG: ${{ github.event.workflow_run.head_branch }}  # like v0.1.0, empty if this is not about a release
+        run: |
+          for wait in 20 40 60 0; do  # a new release can take a moment to show up on PyPI
+            pip download --no-deps --no-cache-dir -d dist "zarr-checkup${TAG:+==${TAG#v}}" && break
+            sleep $wait
+          done
+          mkdir site
+          cp web/*.html web/*.css web/*.js web/browser.py site/
+          cp dist/zarr_checkup-*.whl site/zarr_checkup.whl
+      - uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d  # v6.0.0
+      - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf  # v5.0.1
+        with:
+          path: site
+      - id: deploy
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346  # v5.0.1

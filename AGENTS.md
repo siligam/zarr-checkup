@@ -15,6 +15,7 @@ Read `docs/rules.md` before you change a rule: it says what triggers each findin
 | Seasons, month edges, comparison with the neighbours in time | `src/zarr_checkup/timeaxis.py` |
 | `--sample`: reading a few chunks | `src/zarr_checkup/sample.py` |
 | The report, as objects and as text | `src/zarr_checkup/report.py` |
+| The web page, which runs the package in Pyodide | `web/`, start with its README |
 
 `tests/test_checkup.py` plants one fault per test and expects exactly that finding. `tests/test_docs.py` compares the
 pages with the code.
@@ -53,6 +54,7 @@ that `pyproject.toml` allows.
 | what `--sample` does | "What `--sample` changes" in `docs/rules.md` |
 | what the tool can't see | "What it can't tell you" in `README.md`, "Known limits" in `docs/rules.md` |
 | a module | the table above |
+| a finding, its message, or how `store.py` uses obstore or threads | `web/explain.js`, `web/browser.py`, then run `web/test_page.py` |
 | a dependency or a Python version | `pyproject.toml`, `.github/workflows/ci.yml`, `.github/workflows/newest.yml`, "Install" in `README.md` |
 
 `tests/test_docs.py` finds only part of this: names, options, examples. No test knows whether a sentence is still right.
@@ -61,7 +63,8 @@ that `pyproject.toml` allows.
 
 Change the version in `pyproject.toml`, run `uv lock`, and merge that. Then push the tag `vX.Y.Z`:
 `.github/workflows/publish.yml` tests, builds and uploads to PyPI. A version can't be uploaded twice. Write the GitHub
-release after that. NEVER push a version tag unless the maintainer asked for the release.
+release after that. The web page then takes the new release by itself (`.github/workflows/page.yml`). NEVER push a version
+tag unless the maintainer asked for the release.
 
 ## Writing
 

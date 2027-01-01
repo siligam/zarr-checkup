@@ -9,7 +9,7 @@ looks at the metadata and at the names and sizes of the chunks, and reads only t
 ## Example
 
 A small made-up store with four variables, three of them with a planted fault
-([docs/example_store.py](docs/example_store.py) writes it):
+([docs/example_store.py](https://github.com/siligam/zarr-checkup/blob/main/docs/example_store.py) writes it):
 
 ```console
 $ zarr-checkup example.zarr --sample 2
@@ -36,9 +36,11 @@ Worth a look (CHECK), a person has to decide.
 
 ## Install
 
-Python 3.12 or newer. Not on PyPI yet; from a clone of this repository:
+Python 3.12 or newer.
 
-    uv tool install .
+    uv tool install zarr-checkup
+
+or `pip install zarr-checkup`, which also lets you use it from Python.
 
 ## Use
 
@@ -79,7 +81,8 @@ for array in report.arrays:
 - Chunks at the start or end of each month that are a little smaller than their neighbours
 - Broken objects, chunks left over from a resize, damaged or missing metadata
 
-[All rules](docs/rules.md) explains each finding; [Reading a report](docs/reading-a-report.md) says what to do about it.
+[All rules](https://github.com/siligam/zarr-checkup/blob/main/docs/rules.md) explains each finding;
+[Reading a report](https://github.com/siligam/zarr-checkup/blob/main/docs/reading-a-report.md) says what to do about it.
 
 ## What it can't tell you
 

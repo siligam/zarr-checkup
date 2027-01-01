@@ -11,6 +11,7 @@ from zarr_checkup.cli import main
 
 ROOT = Path(__file__).parents[1]
 SRC = ROOT / "src" / "zarr_checkup"
+ON_GITHUB = "https://github.com/siligam/zarr-checkup/blob/main/"  # the README is also shown on PyPI
 PAGES = {
     name: (ROOT / name).read_text("utf-8")
     for name in ("README.md", "docs/rules.md", "docs/reading-a-report.md")
@@ -90,9 +91,15 @@ def test_agents_md_names_every_module_and_only_files_that_exist():
 
 def test_links_between_the_pages_work():
     for name, text in PAGES.items():
-        for link in re.findall(r"\]\((?!https?:)([^)]+)\)", text):
+        for link in re.findall(r"\]\(([^)]+)\)", text):
             file, _, heading = link.partition("#")
-            target = (ROOT / name).parent / file
+            if file.startswith(ON_GITHUB):
+                target = ROOT / file.removeprefix(ON_GITHUB)
+            elif file.startswith(("https:", "http:")):
+                continue
+            else:
+                assert name != "README.md", f"does not work on PyPI: {link}"
+                target = (ROOT / name).parent / file
             assert target.is_file(), f"{name}: {link}"
             headings = re.findall(r"^#+ (.+)", target.read_text("utf-8"), re.MULTILINE)
             assert not heading or heading in {h.lower().replace(" ", "-") for h in headings}, (

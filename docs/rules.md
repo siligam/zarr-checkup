@@ -47,8 +47,10 @@ size.
 | `smaller` | NOTE | less than half the usual size at the position, but not nearly empty. `--small` changes the half |
 
 These rules leave out coordinates, arrays without compression, arrays whose uncompressed chunks are below 10,000 bytes,
-and chunks that are cut off by the edge of the array. All except `constant` and `sparse` need at least 10 chunks at a
-position. `seasonal` also needs dates.
+and the last chunk in time if the end of the array cuts it off. The report names arrays whose sizes were not checked.
+For a chunk that is cut off in space, only its part inside the array counts, plus 0.5 % for the rest, which may be
+stored as fill values. All except `constant` and `sparse` need at least 10 chunks at a position. `seasonal` also needs
+dates.
 
 Without a time axis, the sizes may compare places on a map, where a quiet place is no reason to worry. So if the axis that
 takes the role of time has a name such as `lat`, `x`, `cell` or `level`, `small` is only a NOTE, and `long-gap` and the small
@@ -104,7 +106,8 @@ time, or along the axis that takes its role. `month-edge` also needs dates.
 - **`layer`** has not met a real missing member or level yet, only planted ones. It counts chunks and compares no sizes,
   so the open question is the name of the dimension. In 26 public stores it picked the right ones: `ensemble_member`,
   `member_id`, `level`, `levgrnd`, `lead_time` and `prediction_timedelta`, and no others.
-- **`month-edge`** is experimental. Bad month starts in a real data set were the reason to write it, but it has not been
-  run on that data. Drops planted in the chunk sizes of 12 real ERA5 variables were found from 0.5 % (most variables)
-  to 5 % (rain) with one hour per chunk. With a day per chunk the hour has to lose 5 % to all of its size, and in
-  snowfall it was never found. Without planted drops, these variables and 12 public stores gave no false `month-edge`.
+- **`month-edge`** is experimental. In an hourly reanalysis it found a variable without data in the last hour of every
+  month. It missed the same gap in solar radiation, where day and night change the sizes too much. Drops planted in the
+  chunk sizes of 12 real ERA5 variables were found from 0.5 % (most variables) to 5 % (rain) with one hour per chunk.
+  With a day per chunk the hour has to lose 5 % to all of its size, and in snowfall it was never found. Without planted
+  drops, these variables and 12 public stores gave no false `month-edge`.

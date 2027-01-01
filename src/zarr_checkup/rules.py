@@ -18,6 +18,7 @@ from .timeaxis import beside, dip_at, month_edges, seasonal, yearly_dips, years
 MIN_COMPARE = 10  # chunks needed at one position before sizes are compared
 MIN_RAW = 10_000  # bytes; the size of smaller chunks says nothing
 CONSTANT = 0.01  # stored/raw size below this: the chunk is probably one repeated value
+PADDING = 0.005  # what the filled-up part outside the array takes at most, if it is stored (lz4 shrinks it 200 times)
 DIP = 0.05  # a single step must be this much smaller than its neighbours to be mentioned
 SPACE = {"x", "y", "lat", "lon", "latitude", "longitude", "rlat", "rlon", "nlat", "nlon", "cell"}
 SPACE |= {"z", "level", "lev", "plev"}
@@ -118,7 +119,8 @@ class Sizes:
     step: np.ndarray  # position on the main axis
     at: np.ndarray  # position on all axes
     places: int
-    raw: int  # bytes of an uncompressed chunk
+    raw: np.ndarray  # bytes of data in the chunk without compression, the same for all chunks at one place
+    empty: np.ndarray  # bytes; a smaller chunk is nearly empty
 
 
 @dataclass
@@ -184,14 +186,23 @@ def check_array(
     places = check_layers(rep, layout, idx)
     check_missing(rep, layout, step, len(used), places)
 
-    # Coordinates compress very well, and short chunks at the edge hold less data in some layouts.
-    if not meta.compressed or not meta.itemsize or (len(dims) == 1 and dims[0] == name.rsplit("/", 1)[-1]):
+    # Coordinates compress very well.
+    if len(dims) == 1 and dims[0] == name.rsplit("/", 1)[-1]:
         return rep
-    raw = math.prod(meta.chunks) * meta.itemsize
-    full = ((idx + 1) * np.array(meta.chunks) <= np.array(meta.shape)).all(axis=1) & (size > 0)
-    if raw < MIN_RAW or not full.any():
+    if not meta.compressed or not meta.itemsize:
+        rep.sizes_not_checked = "no known compression"
         return rep
-    chunks = Sizes(size[full], group[full], step[full], idx[full], len(used), raw)
+    # How much of each chunk lies inside the array. Cut off in space, a chunk can still be compared with the others at
+    # its place. Cut off in time, it can't, unless there is only one step.
+    extent = np.minimum(np.array(meta.chunks), np.array(meta.shape) - idx * np.array(meta.chunks))
+    raw = extent.prod(axis=1) * meta.itemsize
+    use = (extent[:, main] == meta.chunks[main]) | (layout.steps == 1)
+    use &= (raw >= MIN_RAW) & (size > 0)
+    if not use.any():
+        rep.sizes_not_checked = f"chunks below {MIN_RAW:,} bytes"
+        return rep
+    empty = CONSTANT * raw + PADDING * (math.prod(meta.chunks) * meta.itemsize - raw)
+    chunks = Sizes(size[use], group[use], step[use], idx[use], len(used), raw[use], empty[use])
     if check_all_tiny(rep, layout, chunks):
         return rep
     compared = compare(chunks, small)
@@ -253,11 +264,12 @@ def check_missing(rep: ArrayReport, layout: Layout, step, used: int, places: int
 
 def check_all_tiny(rep: ArrayReport, layout: Layout, c: Sizes) -> bool:
     """Is the whole array nearly empty? Then there is no usual size to compare with."""
-    if (c.size < CONSTANT * c.raw).mean() <= 0.95:
+    if (c.size < c.empty).mean() <= 0.95:
         return False
-    # Chunks of one repeated value all have the same size; a sparse field (freezing rain) varies.
-    same = np.unique(c.size, return_counts=True)[1].max() / len(c.size)
-    tiny = f"{layout.what} are tiny (median {np.median(c.size):.0f} bytes for {c.raw} bytes of data)"
+    # Chunks of one repeated value all have the same size if they hold equally much; a sparse field (freezing rain) varies.
+    alike = (np.unique(c.size[c.raw == r], return_counts=True)[1].max() for r in np.unique(c.raw))
+    same = sum(alike) / len(c.size)
+    tiny = f"{layout.what} are tiny (median {np.median(c.size):.0f} bytes for {np.median(c.raw):.0f} bytes of data)"
     if same > 0.95:
         rep.add(
             "check",
@@ -281,9 +293,11 @@ def compare(c: Sizes, small: float) -> Compared:
     ok = count >= MIN_COMPARE
     median[ok] = s[order][start[ok] + count[ok] // 2]
     # A place that is usually constant (land, dry season) has no useful normal size.
-    ok &= median >= CONSTANT * c.raw
+    empty = np.zeros(places)
+    empty[g] = c.empty
+    ok &= median >= empty
     low = ok[g] & (s < small * median[g])
-    flat = s < CONSTANT * c.raw
+    flat = s < c.empty
     # If more than half is empty, the median is the empty size. One long empty stretch is still suspicious, a place
     # that switches between empty and full again and again (dry season, ice) is not.
     by_time = np.lexsort((c.step, g))
@@ -295,7 +309,7 @@ def compare(c: Sizes, small: float) -> Compared:
     usual_full = np.bincount(g[~flat], s[~flat], places) / np.maximum(
         np.bincount(g[~flat], minlength=places), 1
     )
-    long_gap = (count >= MIN_COMPARE) & (median < CONSTANT * c.raw) & (turns >= 1) & (turns <= 2)
+    long_gap = (count >= MIN_COMPARE) & (median < empty) & (turns >= 1) & (turns <= 2)
     long_gap &= largest_flat < small * usual_full
     return Compared(ok, low, flat, long_gap, by_time)
 

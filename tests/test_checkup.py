@@ -1043,3 +1043,56 @@ def test_workers_option_limits_the_requests(tmp_path, monkeypatch):
     assert main([p, "--workers", "2", "--sample", "1"]) == 0
     assert main([p]) == 0
     assert seen == [2, 2, WORKERS]
+
+
+def wide(path, fmt, lost=(), nt=NT):
+    """60 x 60 cells in chunks of 40 x 40, so most places are cut off by the edge of the array."""
+    data = np.random.default_rng(0).normal(280, 10, (nt, 60, 60)).astype("f4")
+    data[list(lost), 40:, 40:] = np.nan
+    return str(write(path, fmt, nt=nt, data=data, chunks=(CT, 40, 40)))
+
+
+@both
+def test_chunks_cut_off_in_space_are_compared(tmp_path, fmt):
+    assert not checkup(wide(tmp_path / "healthy", fmt)).needs_look
+    f = found(checkup(wide(tmp_path / "s", fmt, lost=range(50, 60)), sample=1))
+    assert set(f) == {"small"}
+    assert f["small"].examples == [[5, 1, 1]] and "all NaN" in f["small"].sample
+
+
+@both
+def test_chunks_larger_than_the_map_are_compared(tmp_path, fmt):
+    """Every chunk reaches past the edge of the array."""
+    data = np.random.default_rng(0).normal(280, 10, (NT, 40, 40)).astype("f4")
+    assert not checkup(str(write(tmp_path / "healthy", fmt, data=data, chunks=(CT, 64, 64)))).needs_look
+    data[50:60] = np.nan
+    r = checkup(str(write(tmp_path / "s", fmt, data=data, chunks=(CT, 64, 64))))
+    assert set(found(r)) == {"small"}
+
+
+@both
+def test_constant_array_with_cut_off_chunks(tmp_path, fmt):
+    data = np.full((NT, 60, 60), np.nan, "f4")
+    r = checkup(str(write(tmp_path / "s", fmt, data=data, chunks=(CT, 40, 40))))
+    assert set(found(r)) == {"constant"}
+
+
+def test_sample_reads_the_part_of_a_shard_inside_the_array(tmp_path, monkeypatch):
+    monkeypatch.setattr("zarr_checkup.sample.MAX_READ", 5 * 1600 * 4)
+    data = np.random.default_rng(0).normal(280, 10, (NT, 40, 40)).astype("f4")
+    data[50:60] = np.nan
+    p = write(tmp_path / "s", 3, data=data, chunks=(5, 40, 40), shards=(CT, 160, 160))
+    f = found(checkup(str(p), sample=1))
+    assert set(f) == {"small"} and "all NaN" in f["small"].sample
+
+
+def test_report_says_when_sizes_were_not_checked(tmp_path, capsys):
+    data = np.random.default_rng(0).normal(280, 10, (NT, 4, 4)).astype("f4")
+    p = str(write(tmp_path / "small", data=data, chunks=(CT, 4, 4)))
+    assert main([p]) == 0
+    assert "not the sizes (chunks below 10,000 bytes): tas" in capsys.readouterr().out
+    p = str(write(tmp_path / "raw", compressors=None))
+    assert main([p]) == 0
+    assert "not the sizes (no known compression): tas" in capsys.readouterr().out
+    assert main([str(write(tmp_path / "s"))]) == 0
+    assert "not the sizes" not in capsys.readouterr().out

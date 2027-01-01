@@ -85,8 +85,11 @@ def read_samples(store, found, reports: list[ArrayReport], number: int, pool) ->
         try:
             array = zarr.open_array(source, path=rep.name.strip("/"), mode="r")
             for i in pick:
-                # The inner chunk in the middle of the shard; for size == meta.chunks this is the whole chunk.
-                first = [p * c + (c // z // 2) * z for p, c, z in zip(finding.examples[i], meta.chunks, size)]
+                # The inner chunk in the middle of the shard (of its part inside the array); for size == meta.chunks this is the whole chunk.
+                first = [
+                    p * c + (min(c, s - p * c) // z // 2) * z
+                    for p, c, z, s in zip(finding.examples[i], meta.chunks, size, meta.shape)
+                ]
                 data = np.asarray(array[tuple(slice(a, a + z) for a, z in zip(first, size))])
                 text = classify(data, fills)
                 if inside and text == "varied values":

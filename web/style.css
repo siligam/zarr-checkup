@@ -29,6 +29,10 @@ canvas { display: block; width: 240px; height: 14px; border-radius: 2px; }
 .findings .label { margin-top: .5rem; color: var(--soft); font-size: .9rem; }
 .places { display: flex; flex-wrap: wrap; gap: .35rem; margin: .2rem 0 0; padding: 0; list-style: none; font-size: .9rem; }
 .places li { padding: .1rem .55rem; border: 1px solid var(--line); border-radius: 6px; } .places .more { border-color: transparent; color: var(--soft); }
+.copy { padding: .3rem .8rem; font-size: .9rem; font-weight: 400; background: none; color: var(--there); border: 1px solid var(--there); white-space: nowrap; }
+#command { flex: 1; min-width: 0; overflow-x: auto; padding: .45rem .7rem; border: 1px solid var(--line); border-radius: 6px; white-space: nowrap; }
+#again p { margin: .5rem 0; }
+.findings .why { margin-top: .5rem; font-size: .9rem; }
 .exact { margin-top: .5rem; color: var(--soft); font-size: .85rem; }
 .no-gaps th:nth-child(6), .no-gaps td:nth-child(6) { display: none; }
 a { color: var(--there); }

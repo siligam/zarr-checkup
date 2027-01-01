@@ -30,6 +30,7 @@
   <section id="result" hidden>
     <h2 id="verdict"></h2>
     <p id="summary"></p>
+    <p><button type="button" class="copy" data-copy="link">Copy a link to this check</button></p>
     <ul id="checks" class="findings"></ul>
     <details id="notes"><summary></summary><ul class="findings"></ul></details>
     <h3>Arrays</h3>
@@ -40,6 +41,12 @@
     </table></div>
     <p id="more"></p>
     <p><a id="download" download="zarr-checkup.json">Save the whole report (JSON)</a></p>
+  </section>
+  <section id="again" hidden>
+    <h3>Check it from the command line</h3>
+    <p class="soft">With <a href="https://docs.astral.sh/uv/">uv</a> installed, nothing else is needed.</p>
+    <div class="row"><code id="command"></code><button type="button" class="copy" data-copy="command">Copy</button></div>
+    <p id="region" class="soft" hidden>If it says "redirect", the bucket is in another region than us-east-1: add for example <code>--region us-west-2</code>. This page can't see which one it is.</p>
   </section>
   <details class="limits">
     <summary>What it can't tell you</summary>

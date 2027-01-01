@@ -22,12 +22,24 @@ const TITLES = {
   "no-arrays": "The store has no arrays",
   "not-consolidated": "No consolidated metadata",
 };
+const SECTIONS = {
+  "the-store-and-its-metadata": ["no-arrays", "not-consolidated", "gone", "damaged", "skipped"],
+  "missing-and-broken-chunks": ["missing", "empty", "layer", "never-written", "zero-bytes", "wrong-size", "outside"],
+  "suspicious-sizes": ["constant", "sparse", "small", "long-gap", "seasonal", "smaller"],
+  "small-drops": ["month-edge", "dip"],
+};
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const DATE = String.raw`-?\d+-\d\d-\d\d \d\d:\d\d`;
 const RANGE = String.raw`\d+(?:\.\.\d+)?(?: \(${DATE}(?: to ${DATE})?\))?`;
 // "... : time 736..751 (2010-01-31 16:00 to 2010-02-01 07:00), 1408..1423 (...), and 197 more ranges", or the same in brackets
 const PLACES = new RegExp(String.raw`^(.*?)(?:: | \()([^\s:()]+) (${RANGE}(?:, ${RANGE})*)(?:, and (\d+) more ranges)?\)?$`);
 const EDGE = /^the (\w+) with the (first|last) time step of the month are smaller than those before and after: (\d+) of (\d+), typically by ([\d.]+) %$/;
+
+/** The address of the section that explains a kind of finding. */
+export function rule(kind) {
+  const section = Object.keys(SECTIONS).find((s) => SECTIONS[s].includes(kind));
+  return `https://github.com/siligam/zarr-checkup/blob/main/docs/rules.md${section ? `#${section}` : ""}`;
+}
 
 const count = (n) => Number(n).toLocaleString("en");
 

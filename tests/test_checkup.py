@@ -765,6 +765,7 @@ OWN = {"endpoint": "https://s3.example.org", "virtual_hosted_style_request": "fa
             "x/y.zarr",
             PUBLIC | {"region": "eu-west-1"},
         ),
+        ("https://b.s3.amazonaws.com/x/y.zarr", {}, "S3Store", "x/y.zarr", PUBLIC),  # needs obstore 0.9
         (
             "https://notamazonaws.com/b/x",
             {},

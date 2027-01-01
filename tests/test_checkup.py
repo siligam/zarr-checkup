@@ -2,20 +2,24 @@
 
 import json
 import os
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from importlib.metadata import version
 
 import numpy as np
+import obstore
 import pytest
 import zarr
+from obstore.store import MemoryStore
 
 from zarr_checkup import checkup
 from zarr_checkup.cli import main
+from zarr_checkup.core import WORKERS
 from zarr_checkup.metadata import item_size, main_axis, parse_meta
 from zarr_checkup.report import CheckupError, count
 from zarr_checkup.rules import LAYER, MIN_RAW, gaps, ranges
 from zarr_checkup.sample import classify, fill_values
-from zarr_checkup.store import _cuts, _list_part, open_store
+from zarr_checkup.store import PAUSES, _cuts, _list_part, open_store
 from zarr_checkup.timeaxis import beside
 
 NT, CT = 200, 10  # 20 chunks in time
@@ -959,3 +963,83 @@ def test_damaged_array_without_metadata_at_the_root(tmp_path, capsys):
     (tmp_path / "other").mkdir()
     with pytest.raises(CheckupError, match="no Zarr metadata"):
         checkup(str(tmp_path / "other"))
+
+
+class Flaky:
+    """Replaces obstore.list: the listing of one array breaks off after `good` names, `times` times."""
+
+    def __init__(self, name, times, good=3):
+        self.name, self.times, self.good, self.offsets, self.list = name, times, good, [], obstore.list
+
+    def __call__(self, store, prefix=None, *, offset=None, chunk_size=50):
+        pages = self.list(store, prefix, offset=offset, chunk_size=chunk_size)
+        if prefix != self.name:
+            yield from pages
+            return
+        self.offsets.append(offset)
+        if len(self.offsets) > self.times:
+            yield from pages
+            return
+        yield [o for page in pages for o in page][: self.good]
+        raise obstore.exceptions.GenericError("response body error")
+
+
+@pytest.fixture
+def remote(tmp_path, monkeypatch):
+    """A healthy store in memory, which is listed like a bucket. Waiting takes no time; the pauses are returned."""
+    p, store, pauses = write(tmp_path / "s"), MemoryStore(), []
+    for f in p.rglob("*"):
+        if f.is_file():
+            obstore.put(store, f.relative_to(p).as_posix(), f.read_bytes())
+    monkeypatch.setattr("zarr_checkup.core.open_store", lambda *a, **k: store)
+    monkeypatch.setattr("zarr_checkup.store.time.sleep", pauses.append)
+    return pauses
+
+
+def test_a_broken_listing_is_continued(remote, monkeypatch):
+    flaky = Flaky("tas", times=2)
+    monkeypatch.setattr("zarr_checkup.store.obstore.list", flaky)
+    r = checkup("memory")
+    assert not r.needs_look
+    assert {a.name: (a.present, a.expected) for a in r.arrays} == {"tas": (20, 20), "time": (1, 1)}
+    assert remote == list(PAUSES)
+    assert flaky.offsets[0] is None and None not in flaky.offsets[1:]  # not from the start again
+    assert len(set(flaky.offsets)) == 3
+
+
+def test_an_array_that_cannot_be_listed_is_skipped(remote, monkeypatch):
+    """It has no `missing` finding, and the others are still checked."""
+    monkeypatch.setattr("zarr_checkup.store.obstore.list", Flaky("tas", times=99))
+    r = checkup("memory")
+    assert set(found(r)) == {"skipped"} and found(r)["skipped"].level == "check"
+    assert "response body error" in found(r)["skipped"].message
+    assert found(r, "time") == {} and next(a for a in r.arrays if a.name == "time").present == 1
+
+
+def test_a_store_where_nothing_can_be_listed_is_not_checked(remote, monkeypatch, capsys):
+    monkeypatch.setattr("zarr_checkup.store.obstore.list", Flaky("tas", times=99))
+    assert main(["memory", "--array", "tas"]) == 2
+    assert "can't list" in capsys.readouterr().err
+
+
+def test_after_a_failed_part_the_rest_of_the_array_is_left_alone(remote, monkeypatch):
+    flaky = Flaky("tas", times=99, good=0)
+    monkeypatch.setattr("zarr_checkup.store.obstore.list", flaky)
+    monkeypatch.setattr("zarr_checkup.store.PART", 2)  # 10 parts
+    assert set(found(checkup("memory", workers=1))) == {"skipped"}
+    assert len(flaky.offsets) == 1 + len(PAUSES)
+
+
+def test_workers_option_limits_the_requests(tmp_path, monkeypatch):
+    seen = []
+
+    class Pool(ThreadPoolExecutor):
+        def __init__(self, n):
+            seen.append(n)
+            super().__init__(n)
+
+    monkeypatch.setattr("zarr_checkup.core.ThreadPoolExecutor", Pool)
+    p = str(write(tmp_path / "s"))
+    assert main([p, "--workers", "2", "--sample", "1"]) == 0
+    assert main([p]) == 0
+    assert seen == [2, 2, WORKERS]

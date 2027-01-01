@@ -8,7 +8,7 @@ import sys
 import traceback
 from dataclasses import asdict
 
-from .core import checkup
+from .core import WORKERS, checkup
 from .report import CheckupError, to_text
 
 
@@ -31,6 +31,13 @@ def main(argv: list[str] | None = None) -> int:
         metavar="N",
         help="read up to N chunks of each finding about sizes and say what they hold",
     )
+    p.add_argument(
+        "--workers",
+        type=int,
+        default=WORKERS,
+        metavar="N",
+        help=f"send at most N requests at the same time ({WORKERS})",
+    )
     p.add_argument("--json", action="store_true", help="write JSON")
     p.add_argument("-v", "--verbose", action="store_true", help="list the arrays without findings too")
     p.add_argument("--anon", action="store_true", help="no credentials for s3:// and gs://")
@@ -43,6 +50,7 @@ def main(argv: list[str] | None = None) -> int:
             arrays=a.array,
             small=a.small,
             sample=a.sample,
+            workers=a.workers,
             anon=a.anon,
             endpoint=a.endpoint,
             region=a.region,

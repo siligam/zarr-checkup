@@ -18,7 +18,7 @@ axis with the most chunks takes the role of time.
 | `not-consolidated` | CHECK | a Zarr v2 group without `.zmetadata`; over https it may open as an empty dataset |
 | `gone` | CHECK | an array is in the consolidated metadata, but not in the store |
 | `damaged` | CHECK | metadata that can't be read |
-| `skipped` | CHECK | an array that was not checked, because its metadata is incomplete, its chunks are uneven, or its shape and chunks don't fit together |
+| `skipped` | CHECK | an array that was not checked, because its metadata is incomplete, its chunks are uneven, its shape and chunks don't fit together, or its chunks can't be listed even after two more tries |
 
 ## Missing and broken chunks
 

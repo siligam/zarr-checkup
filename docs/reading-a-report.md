@@ -12,6 +12,9 @@ A finding says where to look, not what is wrong. This page shows how to get from
   range: here one day out of five. Dates are shown if the store has a time coordinate.
 - **`->`:** what the chunks hold that were read. Only with `--sample`.
 
+The [web page](https://siligam.github.io/zarr-checkup/) says the same in plainer words, with the exact message below
+each finding. It can't read chunks (`--sample`); it shows the command for that store instead, to continue in a terminal.
+
 ## Step by step
 
 1. Look at the CHECKs first.

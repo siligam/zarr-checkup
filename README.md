@@ -6,6 +6,9 @@ A missing chunk in a Zarr store is not an error: it silently reads as the fill v
 only NaN looks normal too, until someone plots it. `zarr-checkup` finds such places without downloading the data. It
 looks at the metadata and at the names and sizes of the chunks, and reads only the coordinates, to show dates.
 
+**Try it in the browser:** [siligam.github.io/zarr-checkup](https://siligam.github.io/zarr-checkup/)
+checks public stores on S3 and Google Cloud, without installing anything.
+
 ## Example
 
 A small made-up store with four variables, three of them with a planted fault

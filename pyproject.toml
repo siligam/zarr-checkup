@@ -35,6 +35,9 @@ zarr-checkup = "zarr_checkup.cli:main"
 [dependency-groups]
 dev = ["pytest", "ruff", "ty>=1.5", "xarray"]
 
+[tool.pytest.ini_options]
+testpaths = ["tests"]  # web/test_page.py is a script that needs Chrome and network
+
 [tool.ruff]
 line-length = 110
 

@@ -1,3 +1,5 @@
+import { explain } from "./explain.js";
+
 const $ = (id) => document.getElementById(id);
 const count = (n) => n.toLocaleString("en");
 const some = (n, one, many = `${one}s`) => `${count(n)} ${n === 1 ? one : many}`;
@@ -76,7 +78,15 @@ function findings(report, level) {
   return [...same.values()].map(({ kind, message, names }) => {
     const rest = names.length - NAMES;
     const who = names.slice(0, NAMES).join(", ") + (rest > 0 ? ` and ${count(rest)} more` : "");
-    return make("li", "", make("p", "", make("b", "", who), make("span", "kind", kind)), make("p", "", message));
+    const { title, text, label, places, more } = explain({ kind, message });
+    const entry = make("li", "", make("h4", "", title), make("p", "who", who), make("p", "", text));
+    if (places.length) {
+      const list = make("ul", "places", ...places.map((p) => make("li", "", p)));
+      if (more) list.append(make("li", "more", `and ${count(more)} more`));
+      entry.append(make("p", "label", label), list);
+    }
+    if (text !== message) entry.append(make("details", "exact", make("summary", "", `Exact message (${kind})`), make("p", "", message)));
+    return entry;
   });
 }
 

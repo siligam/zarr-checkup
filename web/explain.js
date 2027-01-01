@@ -1,0 +1,77 @@
+// A finding in plain words. The message of the checker stays the source: what doesn't have the expected form is shown as it is.
+
+const TITLES = {
+  "month-edge": "One end of every month looks incomplete",
+  missing: "Chunks are missing",
+  empty: "There is no data at all",
+  layer: "A whole member, level or step is missing",
+  constant: "Probably the same value everywhere",
+  "long-gap": "A long stretch is nearly empty",
+  small: "Some chunks are nearly empty",
+  smaller: "Some chunks are much smaller than usual",
+  seasonal: "Nearly empty in the same season every year",
+  dip: "Single steps are smaller than their neighbours",
+  sparse: "Probably a mostly constant field",
+  "never-written": "Some places were never written",
+  outside: "Files outside the shape of the array",
+  "zero-bytes": "Files with a size of 0 bytes",
+  "wrong-size": "Files with the wrong size",
+  skipped: "Not checked",
+  damaged: "The metadata can't be read",
+  gone: "In the consolidated metadata, but not in the store",
+  "no-arrays": "The store has no arrays",
+  "not-consolidated": "No consolidated metadata",
+};
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const DATE = String.raw`-?\d+-\d\d-\d\d \d\d:\d\d`;
+const RANGE = String.raw`\d+(?:\.\.\d+)?(?: \(${DATE}(?: to ${DATE})?\))?`;
+// "... : time 736..751 (2010-01-31 16:00 to 2010-02-01 07:00), 1408..1423 (...), and 197 more ranges", or the same in brackets
+const PLACES = new RegExp(String.raw`^(.*?)(?:: | \()([^\s:()]+) (${RANGE}(?:, ${RANGE})*)(?:, and (\d+) more ranges)?\)?$`);
+const EDGE = /^the (\w+) with the (first|last) time step of the month are smaller than those before and after: (\d+) of (\d+), typically by ([\d.]+) %$/;
+
+const count = (n) => Number(n).toLocaleString("en");
+
+// Not the Date of JavaScript: model calendars have days such as 30 February.
+function day(text, clock) {
+  const [, y, m, d, time] = text.match(/^(-?\d+)-(\d\d)-(\d\d) (\d\d:\d\d)$/);
+  return `${Number(d)} ${MONTHS[m - 1]} ${y}${clock ? `, ${time}` : ""}`;
+}
+
+function period(r) {
+  if (!r.from) return r.lo === r.hi ? count(r.lo) : `${count(r.lo)} to ${count(r.hi)}`;
+  const clock = [r.from, r.to].some((t) => !t.endsWith(" 00:00"));
+  return r.from === r.to ? day(r.from, clock) : `${day(r.from, clock)} to ${day(r.to, clock)}`;
+}
+
+/** {title, text, label, places, more}: `places` are the first few places, `more` says how many others there are. */
+export function explain({ kind, message }) {
+  const title = TITLES[kind] ?? kind;
+  const found = message.match(PLACES);
+  if (!found) return { title, text: message, label: "", places: [], more: 0 };
+  const [, text, dim, list, more = "0"] = found;
+  const ranges = [...list.matchAll(new RegExp(String.raw`(\d+)(?:\.\.(\d+))?(?: \((${DATE})(?: to (${DATE}))?\))?`, "g"))]
+    .map(([, lo, hi = lo, from, to = from]) => ({ lo: Number(lo), hi: Number(hi), from, to }));
+  const dated = ranges.every((r) => r.from);
+  const plain = { title, text, label: dated ? "When" : `Where (${dim})`, places: ranges.map(period), more: Number(more) };
+  const edge = kind === "month-edge" && text.match(EDGE);
+  if (!edge) return plain;
+
+  const [, what, end, bad, all, percent] = edge;
+  const one = what.replace(/s$/, ""), steps = Math.max(...ranges.map((r) => r.hi - r.lo + 1));
+  const often = bad === all ? `In all ${count(all)} months checked` : `In ${count(bad)} of ${count(all)} months checked`;
+  const sentence = `${often}, the ${one} with the ${end} time step is smaller than the ${what} before and after it, typically by ${percent} %. ` +
+    (steps > 1 ? `Up to ${count(steps)} time steps are stored together, so even a small drop can mean that one of them is empty. ` : "") +
+    `To be sure, read the ${end} time step of one of these months.`;
+  // The month is clear if the edge is inside or next to the range, so not for ranges as long as a month or joined ones.
+  const month = ({ from, to }) => { const [y, m] = (end === "last" ? from : to).split(/(?<=\d)-/); return `${MONTHS[m - 1]} ${y}`; };
+  const names = ranges.map((r) => r.from && month(r));
+  const clear = dated && new Set(names).size === names.length && ranges.every((r) => near(r));
+  return { ...plain, title: `The ${end} time step of ${bad === all ? "every month" : "many months"} is probably incomplete`, text: sentence,
+    ...(clear ? { label: "Months", places: names } : {}) };
+}
+
+/** True if a range lies in one month or reaches from one into the next. */
+function near({ from, to }) {
+  const number = (t) => { const [y, m] = t.split(/(?<=\d)-/); return y * 12 + Number(m); };
+  return number(to) - number(from) <= 1;
+}

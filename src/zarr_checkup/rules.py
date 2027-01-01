@@ -190,6 +190,8 @@ def check_array(
 
     # Coordinates compress very well: the cells of a grid share their latitudes.
     if is_coordinate(name, dims, attrs or {}):
+        if dims is not meta.dims:  # a latitude or longitude that may well change in time
+            rep.sizes_not_checked = "latitude or longitude, the dimensions have no names"
         return rep
     if not meta.compressed or not meta.itemsize:
         rep.sizes_not_checked = "no known compression"

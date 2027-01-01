@@ -1,4 +1,4 @@
-import { explain } from "./explain.js";
+import { explain, rule } from "./explain.js";
 
 const $ = (id) => document.getElementById(id);
 const count = (n) => n.toLocaleString("en");
@@ -9,6 +9,7 @@ const EXAMPLES = [
 ];
 const ROWS = 500, NAMES = 12;
 
+let checked = ""; // the address of the running or last check
 let worker, loaded = false, broken = "", since = 0, last; // `since`: when the running check was started, 0 if none runs
 
 function say(text, error = false) { $("status").textContent = text; $("status").classList.toggle("error", error); }
@@ -35,12 +36,19 @@ const receive = {
   answer({ report, error }) {
     const seconds = (performance.now() - since) / 1000;
     since = 0; buttons();
+    if (!error || error.includes("(CORS)")) { $("command").textContent = command(checked); $("region").hidden = !/^s3:|^https:\/\/[^/]+\.s3\.amazonaws\.com\//.test(checked); $("again").hidden = false; }
     if (error) { say(error, true); return; }
     show(report);
     say(`Done in ${seconds.toFixed(1)} s.`);
     history.replaceState(null, "", `#${encodeURIComponent(report.store)}`);
   },
 };
+
+/** The same check for a terminal. */
+function command(address) {
+  const quoted = /^[\w:/.,=@%+-]+$/.test(address) ? address : `'${address.replaceAll("'", "'\\''")}'`;
+  return ["uvx zarr-checkup", quoted, /^(s3|gs):/.test(address) && "--anon"].filter(Boolean).join(" ");
+}
 
 const isOdd = (a) => a.findings.some((f) => f.level === "check");
 
@@ -85,6 +93,9 @@ function findings(report, level) {
       if (more) list.append(make("li", "more", `and ${count(more)} more`));
       entry.append(make("p", "label", label), list);
     }
+    const why = make("a", "", "Why does it say this?");
+    why.href = rule(kind);
+    entry.append(make("p", "why", why));
     if (text !== message) entry.append(make("details", "exact", make("summary", "", `Exact message (${kind})`), make("p", "", message)));
     return entry;
   });
@@ -125,15 +136,24 @@ $("form").addEventListener("submit", (e) => {
   e.preventDefault();
   if (since) return;
   const address = $("address").value.trim();
-  $("result").hidden = true;
+  $("result").hidden = true; $("again").hidden = true;
   if (!/^(https|s3|gs):\/\/[^/]/.test(address)) { say("Use an address with https://, s3:// or gs://. Example: gs://bucket/path/store.zarr", true); return; }
   if (broken) startWorker();
+  checked = address;
   since = performance.now(); buttons();
   say(loaded ? "Reading the metadata…" : "Loading the checker, about 11 MB the first time…");
   worker.postMessage({ address });
 });
 $("stop").addEventListener("click", () => { since = 0; buttons(); startWorker(); say("Stopped."); });
 $("only").addEventListener("change", table);
+for (const b of document.querySelectorAll(".copy")) {
+  const label = b.textContent;
+  b.addEventListener("click", async () => {
+    const text = b.dataset.copy === "link" ? `${location.origin}${location.pathname}#${encodeURIComponent(checked)}` : $("command").textContent;
+    try { await navigator.clipboard.writeText(text); b.textContent = "Copied"; } catch { b.textContent = "Copying is not allowed here"; }
+    setTimeout(() => { b.textContent = label; }, 2000);
+  });
+}
 for (const [name, address] of EXAMPLES) {
   const b = make("button", "", name);
   b.type = "button";

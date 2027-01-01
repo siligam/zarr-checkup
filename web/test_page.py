@@ -10,6 +10,7 @@ listing, Stop, and a browser that is too old. SHOTS=FOLDER saves screenshots.
 import functools
 import json
 import os
+import re
 import sys
 import threading
 import time
@@ -67,6 +68,15 @@ def same(page, files: list[str]) -> None:
             verdict,
             want["store"],
         )
+        print("      ", page.inner_text("#command"))
+        result(page.is_visible("#region") == want["store"].startswith("s3:"), "hint about the region")
+        page.click("[data-copy=link]")
+        page.wait_for_function("document.querySelector('[data-copy=link]').textContent === 'Copied'")
+        link = page.evaluate("navigator.clipboard.readText()")
+        again = page.context.new_page()
+        again.goto(link)
+        result(again.input_value("#address") == want["store"], "the copied link carries the address")
+        again.close()
         if folder := os.environ.get("SHOTS"):
             name = f"{folder}/{Path(file).stem}"
             page.screenshot(path=f"{name}-light.png")
@@ -92,6 +102,17 @@ def words(page) -> None:
     got = page.evaluate(explain, {"kind": "month-edge", "message": MONTH_EDGE})
     right = got["places"] == ["Jan 2010", "Mar 2010"] and got["more"] == 200 and "5.7 %" in got["text"]
     result(right, "month-edge in words:", got["title"])
+    section, wrong, rows = "", [], 0
+    for line in (Path(__file__).parent.parent / "docs" / "rules.md").read_text().splitlines():
+        if line.startswith("## "):
+            section = line[3:].lower().replace("`", "").replace(" ", "-")
+        elif found := re.match(r"\| `([a-z-]+)` \| (?:CHECK|NOTE)", line):
+            rows += 1
+            link = page.evaluate("async (k) => (await import('/explain.js')).rule(k)", found[1])
+            title = page.evaluate(explain, {"kind": found[1], "message": ""})["title"]
+            if not link.endswith(f"#{section}") or title == found[1]:
+                wrong.append((found[1], link, title))
+    result(rows == 20 and not wrong, f"{rows} kinds have a title and lead to their rule", *wrong)
     got = page.evaluate(explain, {"kind": "new-kind", "message": "something (time odd)"})
     result(got["text"] == "something (time odd)" and not got["places"], "unknown message is kept")
 
@@ -101,6 +122,7 @@ def faults(context, page, url: str) -> None:
     for address, reason in REFUSED.items():
         got, status = check(page, address)
         result(got is None and reason in status, address, "->", status)
+        result(page.is_visible("#command") == (reason == "CORS"), "command line offered only where it helps")
 
     def break_pr(route):
         if "prefix=" in route.request.url and "%2Fpr%2F" in route.request.url.split("v20190710")[-1]:
@@ -150,6 +172,7 @@ def main() -> int:
     url = f"http://127.0.0.1:{server.server_port}/"
     with sync_playwright() as p:
         context = p.chromium.launch(channel="chrome").new_context(viewport={"width": 1200, "height": 900})
+        context.grant_permissions(["clipboard-read", "clipboard-write"])
         page = context.new_page()
         errors = []
         page.on("pageerror", lambda e: errors.append(str(e)))

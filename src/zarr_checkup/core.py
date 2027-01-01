@@ -13,6 +13,8 @@ from .rules import check_array
 from .sample import read_samples
 from .store import coordinates, find_arrays, open_store
 
+WORKERS = 6  # requests at the same time; with 64 listings at once a public server became very slow
+
 
 def first_line(e: Exception) -> str:
     return (str(e).strip() or type(e).__name__).splitlines()[0][:300]
@@ -23,13 +25,14 @@ def checkup(
     *,
     arrays: list[str] | None = None,
     small: float = 0.5,
-    workers: int = 16,
+    workers: int = WORKERS,
     sample: int = 0,
     **store_args,
 ) -> Report:
     """Check the store at `target` (folder, s3://, gs:// or https:// address of an S3/GCS bucket).
 
     With `sample`, up to that many chunks of each finding about sizes are read to see what they hold.
+    At most `workers` requests are sent at the same time.
     """
     if not 0 < small <= 1:
         raise CheckupError(f"small must be above 0 and at most 1, not {small}")
@@ -44,7 +47,9 @@ def checkup(
         raise CheckupError(f"can't open {target}: {first_line(e)}") from e
     with ThreadPoolExecutor(workers) as pool:
         try:
-            found, root_files, damaged, gone = find_arrays(store, pool, set(arrays) if arrays else None)
+            found, root_files, damaged, gone, unlisted = find_arrays(
+                store, pool, set(arrays) if arrays else None
+            )
         except (obstore.exceptions.BaseError, OSError) as e:
             raise CheckupError(f"can't list {target}: {first_line(e)}") from e
     if arrays and (unknown := set(arrays) - set(found) - set(damaged) - gone):
@@ -76,6 +81,8 @@ def checkup(
     for name, (doc, attrs, files) in sorted(found.items()):
         group = name.rpartition("/")[0]
         try:
+            if name in unlisted:
+                raise CheckupError(f"can't list its chunks ({first_line(unlisted[name])})")
             meta = parse_meta(doc, attrs)
         except CheckupError as e:
             shape = doc.get("shape")
@@ -85,7 +92,7 @@ def checkup(
             rep = check_array(name, meta, files, small, lambda dim, g=group: coord_of(g, dim))
         report.arrays.append(rep)
     if sample:
-        with ThreadPoolExecutor(4) as pool:
+        with ThreadPoolExecutor(min(4, workers)) as pool:
             read_samples(store, found, report.arrays, sample, pool)
     report.seconds = round(time.monotonic() - begin, 1)
     return report

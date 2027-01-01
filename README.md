@@ -52,6 +52,8 @@ that allow listing. `zarr-checkup --help` shows all options.
 - `--sample N` also reads up to N chunks of each finding about sizes and says what they hold: only NaN, only zero,
   or real values.
 - `--array NAME` checks only this array; it can be repeated.
+- `--workers N` sends at most N requests at the same time (6). More can be faster, but can also slow the server down for
+  everyone.
 - `--json` writes the report as JSON.
 
 Exit code: 0 nothing to look at, 1 something to look at, 2 could not check, 3 error in `zarr-checkup` itself.

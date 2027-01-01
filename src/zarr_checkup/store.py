@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import math
+import time
 from functools import cache
 from pathlib import Path
 from typing import Any
@@ -18,6 +19,7 @@ from .report import CheckupError
 
 PART = 5000  # chunks; larger arrays are listed in several parts at the same time
 MAX_PARTS = 64
+PAUSES = (2, 10)  # seconds to wait before a broken listing is continued; after the last one it is given up
 
 
 def open_store(target: str, anon: bool = False, endpoint: str | None = None, region: str | None = None):
@@ -76,15 +78,25 @@ def _cuts(meta: Meta, parts: int) -> list[str]:
 def _list_part(store, name: str, after: str | None, until: str | None) -> dict[str, int]:
     """{key: size} of an array's objects with after < key <= until. S3 and GCS list in sorted order."""
     cut, out = len(name) + 1 if name else 0, {}
-    for page in obstore.list(
-        store, name or None, offset=_join(name, after) if after else None, chunk_size=1000
-    ):
-        for o in page:
-            key = o["path"][cut:]
-            if until is not None and key > until:
-                return out
-            out[key] = o["size"]
-    return out
+    # A local folder is not listed in sorted order, so its listing can't be continued.
+    pauses = iter(() if isinstance(store, LocalStore) else PAUSES)
+    while True:
+        try:
+            for page in obstore.list(
+                store, name or None, offset=_join(name, after) if after else None, chunk_size=1000
+            ):
+                for o in page:
+                    key = o["path"][cut:]
+                    if until is not None and key > until:
+                        return out
+                    out[key] = o["size"]
+                    after = key
+            return out
+        except (obstore.exceptions.BaseError, OSError):
+            pause = next(pauses, None)
+            if pause is None:
+                raise
+            time.sleep(pause)
 
 
 def _known_arrays(store, root_files, damaged: dict[str, str]) -> set[str]:
@@ -107,7 +119,8 @@ def _known_arrays(store, root_files, damaged: dict[str, str]) -> set[str]:
 
 def find_arrays(store, pool, only: set[str] | None):
     """Find the arrays. Returns {name: (metadata document, attributes, {key: size})}, the root's file names,
-    {name: reason} for metadata that can't be read, and the arrays that are only in the consolidated metadata."""
+    {name: reason} for metadata that can't be read, the arrays that are only in the consolidated metadata, and
+    {name: error} for arrays whose chunks can't be listed."""
     documents, root_files, known, damaged = {}, set(), set(), {}
 
     def get(path):
@@ -188,9 +201,24 @@ def find_arrays(store, pool, only: set[str] | None):
                 pass  # reported later
         jobs += [(name, a, b) for a, b in zip([None, *cuts], [*cuts, None])]
     arrays = {name: (doc, attrs, {}) for name, (doc, attrs) in documents.items()}
-    for (name, _, _), part in zip(jobs, pool.map(lambda j: _list_part(store, *j), jobs)):
+    unlisted: dict[str, Exception] = {}
+
+    def list_part(job):
+        if job[0] in unlisted:  # another part failed already, so don't burden the server with this one
+            return {}
+        try:
+            return _list_part(store, *job)
+        except (obstore.exceptions.BaseError, OSError) as e:
+            unlisted[job[0]] = e
+            return {}
+
+    for (name, _, _), part in zip(jobs, pool.map(list_part, jobs)):
         arrays[name][2].update(part)
-    return arrays, root_files, damaged, gone
+    if arrays and len(unlisted) == len(arrays):
+        raise next(iter(unlisted.values()))
+    for name in unlisted:
+        arrays[name][2].clear()  # an incomplete listing would look like missing chunks
+    return arrays, root_files, damaged, gone, unlisted
 
 
 def coordinates(store):

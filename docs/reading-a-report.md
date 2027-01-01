@@ -76,7 +76,7 @@ for array in report["arrays"]:
         print(array["name"], np.transpose(np.unravel_index(range(first, last + 1), grid)).tolist())
 ```
 
-`sizes_not_checked` says why the sizes of an array's chunks were not looked at, and is empty if they were (or if the array
-is a coordinate, a scalar or has no chunks).
+`sizes_not_checked` says why the sizes of an array's chunks were not checked, or not at all positions. It is empty if they
+were, and for coordinates, scalars and arrays without chunks.
 
 `examples` in a finding holds at most 100 positions.

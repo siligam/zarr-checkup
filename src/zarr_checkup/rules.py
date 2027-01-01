@@ -20,6 +20,7 @@ MIN_RAW = 10_000  # bytes; the size of smaller chunks says nothing
 CONSTANT = 0.01  # stored/raw size below this: the chunk is probably one repeated value
 PADDING = 0.005  # what the filled-up part outside the array takes at most, if it is stored (lz4 shrinks it 200 times)
 DIP = 0.05  # a single step must be this much smaller than its neighbours to be mentioned
+INSIDE = 0.25  # with less than this part of a chunk inside the array, its size says more about the padding
 SPACE = {"x", "y", "lat", "lon", "latitude", "longitude", "rlat", "rlon", "nlat", "nlon", "cell"}
 SPACE |= {"z", "level", "lev", "plev"}
 # Dimensions that count separate fields. Land can't explain that a whole one is missing.
@@ -121,6 +122,7 @@ class Sizes:
     places: int
     raw: np.ndarray  # bytes of data in the chunk without compression, the same for all chunks at one place
     empty: np.ndarray  # bytes; a smaller chunk is nearly empty
+    itemsize: int
 
 
 @dataclass
@@ -192,23 +194,43 @@ def check_array(
     if not meta.compressed or not meta.itemsize:
         rep.sizes_not_checked = "no known compression"
         return rep
-    # How much of each chunk lies inside the array. Cut off in space, a chunk can still be compared with the others at
-    # its place. Cut off in time, it can't, unless there is only one step.
-    extent = np.minimum(np.array(meta.chunks), np.array(meta.shape) - idx * np.array(meta.chunks))
-    raw = extent.prod(axis=1) * meta.itemsize
-    use = (extent[:, main] == meta.chunks[main]) | (layout.steps == 1)
-    use &= (raw >= MIN_RAW) & (size > 0)
+    # Cut off in space, a chunk can still be compared with the others at its place. Cut off in time, it can't.
+    raw, stored = contents(meta, idx)
+    whole = (idx[:, main] + 1) * layout.chunk <= layout.length
+    enough = (raw >= MIN_RAW) & (raw >= INSIDE * stored)
+    use = whole & enough & (size > 0)
+    if little := len(np.unique(group[whole & ~enough])):
+        if little < len(used):
+            rep.sizes_not_checked = f"{little} of {len(used)} positions hold too little data"
+        elif (raw[whole] < MIN_RAW).all():
+            rep.sizes_not_checked = f"chunks below {MIN_RAW:,} bytes"
+        else:
+            rep.sizes_not_checked = "chunks mostly outside the array"
+    elif not use.any():
+        rep.sizes_not_checked = f"no complete chunk along {layout.dim}"
     if not use.any():
-        rep.sizes_not_checked = f"chunks below {MIN_RAW:,} bytes"
         return rep
-    empty = CONSTANT * raw + PADDING * (math.prod(meta.chunks) * meta.itemsize - raw)
-    chunks = Sizes(size[use], group[use], step[use], idx[use], len(used), raw[use], empty[use])
+    empty = CONSTANT * raw + PADDING * (stored - raw)
+    chunks = Sizes(size[use], group[use], step[use], idx[use], len(used), raw[use], empty[use], meta.itemsize)
     if check_all_tiny(rep, layout, chunks):
         return rep
     compared = compare(chunks, small)
     check_nearly_empty(rep, layout, chunks, compared, small)
     check_neighbours(rep, layout, chunks, compared)
     return rep
+
+
+def contents(meta: Meta, idx) -> tuple[np.ndarray, np.ndarray]:
+    """Uncompressed bytes of each chunk: the part inside the array, and all that may be stored with the padding.
+
+    A shard need not store inner chunks that lie completely outside, so only the cut inner chunks are padded."""
+    shape = np.array(meta.shape, dtype=np.int64)
+    chunks = np.minimum(np.array(meta.chunks, dtype=object), shape).astype(np.int64)  # may be absurdly large
+    inside = np.minimum(chunks, shape - idx * chunks).astype(float)
+    whole = np.array(meta.chunks, dtype=float)
+    inner = np.array(meta.inner or meta.chunks, dtype=float)
+    stored = np.minimum(np.ceil(inside / inner) * inner, whole)
+    return inside.prod(axis=1) * meta.itemsize, stored.prod(axis=1) * meta.itemsize
 
 
 def check_layers(rep: ArrayReport, layout: Layout, idx) -> int:
@@ -266,15 +288,23 @@ def check_all_tiny(rep: ArrayReport, layout: Layout, c: Sizes) -> bool:
     """Is the whole array nearly empty? Then there is no usual size to compare with."""
     if (c.size < c.empty).mean() <= 0.95:
         return False
-    # Chunks of one repeated value all have the same size if they hold equally much; a sparse field (freezing rain) varies.
-    alike = (np.unique(c.size[c.raw == r], return_counts=True)[1].max() for r in np.unique(c.raw))
-    same = sum(alike) / len(c.size)
+    # Chunks of one repeated value all have the same size if they hold equally much; a sparse field (freezing rain)
+    # varies. A chunk that is cut off and the only one with its extent has nothing to be compared with.
+    alike = total = 0
+    extents = np.unique(c.raw)
+    for raw in extents:
+        sizes = c.size[c.raw == raw]
+        if len(sizes) > 1 or raw == math.prod(layout.chunks) * c.itemsize:
+            alike += np.unique(sizes, return_counts=True)[1].max()
+            total += len(sizes)
+    same = alike / total if total else 0
     tiny = f"{layout.what} are tiny (median {np.median(c.size):.0f} bytes for {np.median(c.raw):.0f} bytes of data)"
     if same > 0.95:
         rep.add(
             "check",
             "constant",
-            f"the {tiny} and {100 * same:.0f} % have the same size: "
+            f"the {tiny} and {100 * same:.0f} % have the same size"
+            f"{' as others with equally much data' if len(extents) > 1 else ''}: "
             "probably one repeated value such as NaN or 0",
             c.at,
         )

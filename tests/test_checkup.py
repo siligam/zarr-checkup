@@ -10,6 +10,7 @@ import numpy as np
 import obstore
 import pytest
 import zarr
+from numcodecs import Blosc, Zstd
 from obstore.store import MemoryStore
 
 from zarr_checkup import checkup
@@ -1090,9 +1091,68 @@ def test_report_says_when_sizes_were_not_checked(tmp_path, capsys):
     data = np.random.default_rng(0).normal(280, 10, (NT, 4, 4)).astype("f4")
     p = str(write(tmp_path / "small", data=data, chunks=(CT, 4, 4)))
     assert main([p]) == 0
-    assert "not the sizes (chunks below 10,000 bytes): tas" in capsys.readouterr().out
+    assert "Sizes of chunks not checked (chunks below 10,000 bytes): tas" in capsys.readouterr().out
     p = str(write(tmp_path / "raw", compressors=None))
     assert main([p]) == 0
-    assert "not the sizes (no known compression): tas" in capsys.readouterr().out
+    assert "Sizes of chunks not checked (no known compression): tas" in capsys.readouterr().out
     assert main([str(write(tmp_path / "s"))]) == 0
-    assert "not the sizes" not in capsys.readouterr().out
+    assert "not checked" not in capsys.readouterr().out
+
+
+def healthy(*shape):
+    return np.random.default_rng(0).normal(280, 10, shape).astype("f4")
+
+
+@pytest.mark.parametrize("compressors", [Blosc(cname="lz4"), Zstd(level=3)])
+def test_chunks_that_are_mostly_padding_are_not_judged(tmp_path, compressors):
+    """The size depends on how well the padding compresses, so a healthy chunk and an empty one look alike."""
+    options = {"chunks": (CT, 400, 400), "compressors": compressors}
+    r = checkup(str(write(tmp_path / "all", data=healthy(NT, 40, 40), **options)))
+    assert found(r) == {} and r.arrays[0].sizes_not_checked == "chunks mostly outside the array"
+    options["chunks"] = (CT, 90, 90)  # 100 x 100 cells: only the first position is well inside
+    r = checkup(str(write(tmp_path / "some", data=healthy(NT, 100, 100), **options)))
+    assert found(r) == {} and r.arrays[0].sizes_not_checked == "3 of 4 positions hold too little data"
+
+
+@pytest.mark.parametrize("compressors", [Blosc(cname="lz4"), Zstd(level=3)])
+def test_an_empty_chunk_with_a_quarter_inside_is_found(tmp_path, compressors):
+    data = healthy(NT, 60, 60)
+    data[50:60, 40:, 40:] = np.nan
+    r = checkup(str(write(tmp_path / "s", data=data, chunks=(CT, 40, 40), compressors=compressors)))
+    assert set(found(r)) == {"small"} and r.arrays[0].sizes_not_checked == ""
+
+
+def test_sparse_tiles_of_different_extent_are_not_constant(tmp_path):
+    data = np.zeros((1, 721, 1440), "f4")
+    data[0, 100:103, 200:230] = healthy(3, 30)
+    data[0, 300, 1200:1210] = healthy(10)
+    r = checkup(str(write(tmp_path / "s", nt=1, data=data, chunks=(1, 800, 1000), fill=0)))
+    assert set(found(r)) == {"sparse"}
+
+
+def test_absurd_chunk_shape_does_not_stop_the_check(tmp_path):
+    p = write(tmp_path / "s")
+    for doc in (p / ".zmetadata", p / "tas" / ".zarray"):
+        meta = json.loads(doc.read_text())
+        (meta["metadata"]["tas/.zarray"] if "metadata" in meta else meta)["chunks"] = [10, 2**31, 2**40]
+        doc.write_text(json.dumps(meta))
+    r = checkup(str(p))
+    assert {a.name for a in r.arrays} == {"tas", "time"}
+
+
+def test_bounds_in_one_chunk_longer_than_the_time_axis(tmp_path):
+    p = write(tmp_path / "s")
+    hours = np.arange(8760)
+    b = zarr.open_group(p).create_array(
+        "time_bnds", shape=(8760, 2), chunks=(100000, 2), dtype="i8", compressors=Blosc(cname="lz4")
+    )
+    b[:] = np.stack([hours, hours + 1], axis=1)
+    b.attrs["_ARRAY_DIMENSIONS"] = ["time", "bnds"]
+    zarr.consolidate_metadata(p)
+    assert found(checkup(str(p)), "time_bnds") == {}
+
+
+@both
+def test_short_last_step_does_not_count_as_too_little_data(tmp_path, fmt):
+    r = checkup(wide(tmp_path / "s", fmt, lost=range(50, 60), nt=NT + 1))
+    assert set(found(r)) == {"small"} and r.arrays[0].sizes_not_checked == ""

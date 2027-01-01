@@ -46,11 +46,15 @@ size.
 | `seasonal` | NOTE | nearly empty, but so is the same season in at least a third of the other years (snow in summer) |
 | `smaller` | NOTE | less than half the usual size at the position, but not nearly empty. `--small` changes the half |
 
-These rules leave out coordinates, arrays without compression, arrays whose uncompressed chunks are below 10,000 bytes,
-and the last chunk in time if the end of the array cuts it off. The report names arrays whose sizes were not checked.
+These rules leave out coordinates (see below), arrays without compression, arrays whose uncompressed chunks are below
+10,000 bytes, and the last chunk in time if the end of the array cuts it off. The report names arrays whose sizes were not checked.
 For a chunk that is cut off in space, only its part inside the array counts, plus 0.5 % for the rest, which may be stored
 as fill values. If less than a quarter is inside, the position is left out too. All except `constant` and `sparse` need at least 10 chunks at a position. `seasonal` also needs
 dates.
+
+A coordinate is an array named like its only dimension, or a latitude or longitude without a time axis. Those are
+recognized by the name (`lat`, `lon`, `latitude`, `longitude`), the `standard_name`, or the units (`degrees_north`,
+`degree_east` and so on). On many grids they repeat and compress to almost nothing.
 
 Without a time axis, the sizes may compare places on a map, where a quiet place is no reason to worry. So if the axis that
 takes the role of time has a name such as `lat`, `x`, `cell` or `level`, `small` is only a NOTE, and `long-gap` and the small
@@ -96,6 +100,7 @@ time, or along the axis that takes its role. `month-edge` also needs dates.
 - A gap that comes back every year: it looks like a season.
 - A member, level or forecast step that is missing completely, if the name of its dimension is not recognized. It is
   then only a NOTE (`never-written`).
+- A coordinate that holds only NaN or 0. Its missing chunks are found.
 - Missing chunks inside a shard: only whole shards are checked.
 - An unknown compression or data type in the metadata: the chunks are checked, but Zarr may not be able to open the array.
 

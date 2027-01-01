@@ -11,7 +11,7 @@ from functools import cached_property
 
 import numpy as np
 
-from .metadata import Meta, main_axis, parse_keys
+from .metadata import Meta, is_coordinate, main_axis, parse_keys
 from .report import ArrayReport, count
 from .timeaxis import beside, dip_at, month_edges, seasonal, yearly_dips, years
 
@@ -137,7 +137,7 @@ class Compared:
 
 
 def check_array(
-    name: str, meta: Meta, sizes: dict[str, int], small: float = 0.5, coord_of=None
+    name: str, meta: Meta, sizes: dict[str, int], small: float = 0.5, coord_of=None, attrs: dict | None = None
 ) -> ArrayReport:
     grid = [math.ceil(s / c) if c else 0 for s, c in zip(meta.shape, meta.chunks)]
     expected = math.prod(grid)
@@ -188,8 +188,8 @@ def check_array(
     places = check_layers(rep, layout, idx)
     check_missing(rep, layout, step, len(used), places)
 
-    # Coordinates compress very well.
-    if len(dims) == 1 and dims[0] == name.rsplit("/", 1)[-1]:
+    # Coordinates compress very well: the cells of a grid share their latitudes.
+    if is_coordinate(name, dims, attrs or {}):
         return rep
     if not meta.compressed or not meta.itemsize:
         rep.sizes_not_checked = "no known compression"

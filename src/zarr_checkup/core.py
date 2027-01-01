@@ -89,7 +89,7 @@ def checkup(
             rep = ArrayReport(name or "/", shape if isinstance(shape, list) else [], [], 0, 0)
             rep.add("check", "skipped", f"not checked: {e}")
         else:
-            rep = check_array(name, meta, files, small, lambda dim, g=group: coord_of(g, dim))
+            rep = check_array(name, meta, files, small, lambda dim, g=group: coord_of(g, dim), attrs)
         report.arrays.append(rep)
     if sample:
         with ThreadPoolExecutor(min(4, workers)) as pool:

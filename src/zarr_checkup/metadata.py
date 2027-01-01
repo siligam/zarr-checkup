@@ -122,14 +122,27 @@ def parse_keys(sizes: dict[str, int], meta: Meta) -> tuple[np.ndarray, np.ndarra
     return np.array(idx, dtype=np.int64).reshape(len(idx), ndim), np.array(size, dtype=np.int64)
 
 
+def is_time(dim: str) -> bool:
+    """time, valid_time, time_counter, init_time; but not the forecast step (lead_time, prediction_timedelta)."""
+    return "time" in dim.lower() and "lead" not in dim.lower() and "delta" not in dim.lower()
+
+
+def is_coordinate(name: str, dims: list[str], attrs: dict) -> bool:
+    """Is this the coordinate of a dimension, or a fixed latitude or longitude (of grid cells, stations)?"""
+    name = name.rsplit("/", 1)[-1]
+    if dims == [name]:
+        return True
+    on_map = (
+        name.lower() in {"lat", "lon", "latitude", "longitude"}
+        or str(attrs.get("standard_name")) in {"latitude", "longitude", "grid_latitude", "grid_longitude"}
+        or str(attrs.get("units")) in {"degrees_north", "degrees_east", "degree_north", "degree_east"}
+    )
+    return on_map and not any(is_time(d) for d in dims)
+
+
 def main_axis(dims: list[str], grid: list[int]) -> int:
     """The axis along which gaps are described: time if there is one, else the one with the most chunks."""
     if "time" in dims:
         return dims.index("time")
-    # valid_time, time_counter, init_time; but not the forecast step (lead_time, prediction_timedelta).
-    named = [
-        i
-        for i, d in enumerate(dims)
-        if "time" in d.lower() and "lead" not in d.lower() and "delta" not in d.lower()
-    ]
+    named = [i for i, d in enumerate(dims) if is_time(d)]
     return max(named or range(len(grid)), key=lambda i: grid[i])

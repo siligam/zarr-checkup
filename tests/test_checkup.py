@@ -1156,3 +1156,50 @@ def test_bounds_in_one_chunk_longer_than_the_time_axis(tmp_path):
 def test_short_last_step_does_not_count_as_too_little_data(tmp_path, fmt):
     r = checkup(wide(tmp_path / "s", fmt, lost=range(50, 60), nt=NT + 1))
     assert set(found(r)) == {"small"} and r.arrays[0].sizes_not_checked == ""
+
+
+def add_cells(path, name, dims=("cell",), attrs=None, values=None):
+    """A field on 49152 cells in rings of equal latitude, as on a HEALPix grid: it compresses below 1 %."""
+    values = np.repeat(np.linspace(-89, 89, 192), 256) if values is None else values
+    a = zarr.open_group(path, mode="a").create_array(
+        name,
+        shape=values.shape,
+        chunks=values.shape,
+        dtype="f8",
+        dimension_names=dims,
+        fill_value=np.nan,
+        config={"write_empty_chunks": True},
+    )
+    a[:] = values
+    a.attrs.update(attrs or {})
+
+
+@pytest.mark.parametrize(
+    "name, attrs",
+    [
+        ("latitude", {}),
+        ("clat", {"standard_name": "latitude"}),
+        ("clat", {"units": "degrees_north"}),
+        ("clat", {"units": "degree_north"}),
+    ],
+)
+def test_latitudes_of_cells_are_a_coordinate(tmp_path, name, attrs):
+    p = write(tmp_path / "s", 3)
+    add_cells(p, name, attrs=attrs)
+    r = checkup(str(p))
+    assert found(r, name) == {} and not r.needs_look
+    (p / name / "c" / "0").unlink()
+    assert set(found(checkup(str(p)), name)) == {"empty"}
+
+
+@pytest.mark.parametrize(
+    "name, dims, attrs",
+    [
+        ("orog", ("cell",), {"units": "m", "standard_name": ["latitude"]}),
+        ("latitude", ("time_counter",), {"standard_name": "latitude"}),  # of a ship, say
+    ],
+)
+def test_other_fields_are_still_judged(tmp_path, name, dims, attrs):
+    p = write(tmp_path / "s", 3)
+    add_cells(p, name, dims, attrs, np.full(49152, np.nan))
+    assert set(found(checkup(str(p)), name)) == {"constant"}

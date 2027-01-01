@@ -140,11 +140,14 @@ def faults(context, page, url: str) -> None:
     )
     context.unroute("**/storage/v1/b/cmip6/**")
 
+    # No answer, so the check still runs at Stop.
+    context.route("**/storage/v1/b/cmip6/**", lambda route: None)
     page.fill("#address", CMIP)
     page.click("#go")
     page.wait_for_timeout(300)
     page.click("#stop")
     stopped = page.inner_text("#status")
+    context.unroute("**/storage/v1/b/cmip6/**")
     got, status = check(page, CMIP)
     result(
         stopped == "Stopped." and bool(got) and page.inner_text("#verdict") == "Nothing to look at",

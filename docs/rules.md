@@ -111,8 +111,9 @@ time, or along the axis that takes its role. `month-edge` also needs dates.
 - **`layer`** has not met a real missing member or level yet, only planted ones. It counts chunks and compares no sizes,
   so the open question is the name of the dimension. In 26 public stores it picked the right ones: `ensemble_member`,
   `member_id`, `level`, `levgrnd`, `lead_time` and `prediction_timedelta`, and no others.
-- **`month-edge`** is experimental. In an hourly reanalysis it found a variable without data in the last hour of every
-  month. It missed the same gap in solar radiation, where day and night change the sizes too much. Drops planted in the
-  chunk sizes of 12 real ERA5 variables were found from 0.5 % (most variables) to 5 % (rain) with one hour per chunk.
-  With a day per chunk the hour has to lose 5 % to all of its size, and in snowfall it was never found. Without planted
-  drops, these variables and 12 public stores gave no false `month-edge`.
+- **`month-edge`** is experimental. In an hourly reanalysis it found variables without data in the last hour of every
+  month: evaporation in the regional and the global store, solar radiation only in the global one. In the regional store
+  day and night change the sizes of the radiation too much. Drops planted in the chunk sizes of 12 real ERA5 variables
+  were found from 0.5 % (most variables) to 5 % (rain) with one hour per chunk. With a day per chunk the hour has to lose
+  5 % to all of its size, and in snowfall it was never found. Without planted drops, these variables and 12 public stores
+  gave no false `month-edge`.

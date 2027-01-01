@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<html lang="en">
+<meta charset="utf-8">
+<title>zarr-checkup, trial</title>
+<link rel="icon" href="data:,">
+<form id="form"><input id="address" size="100" required> <button>Check</button></form>
+<p id="status">Loading…</p>
+<pre id="report"></pre>
+<script type="module">
+const $ = (id) => document.getElementById(id);
+const worker = new Worker("worker.js", { type: "module" });
+window.log = [];
+worker.onmessage = ({ data }) => {
+  if (data.kind === "progress") { $("status").textContent = `${data.requests} requests, ${data.objects} files listed`; return; }
+  window.log.push(data);
+  if (data.kind === "ready") $("status").textContent = `Ready after ${(data.total / 1000).toFixed(1)} s`;
+  if (data.kind === "error") $("status").textContent = data.text;
+  if (data.kind === "report") { $("status").textContent = `Done in ${(data.ms / 1000).toFixed(1)} s`; $("report").textContent = JSON.stringify(JSON.parse(data.json), null, 2); }
+};
+worker.onerror = (e) => { window.log.push({ kind: "error", text: `worker: ${e.message}` }); };
+$("form").addEventListener("submit", (e) => { e.preventDefault(); worker.postMessage({ address: $("address").value.trim() }); });
+</script>
+</html>

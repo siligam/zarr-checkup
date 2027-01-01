@@ -24,7 +24,7 @@ function startWorker() {
 }
 
 const receive = {
-  ready() { loaded = true; if (since) say("Reading the metadata…"); },
+  ready({ version }) { loaded = true; $("version").textContent = version; if (since) say("Reading the metadata…"); },
   broken({ text }) { broken = text; since = 0; buttons(); say(text, true); },
   progress({ phase, requests, objects, waiting }) {
     if (!since) return;

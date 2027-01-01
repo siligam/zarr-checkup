@@ -57,6 +57,7 @@ def same(page, files: list[str]) -> None:
         seconds = got["seconds"], want["seconds"]
         for report in (got, want):
             del report["seconds"], report["checked"]
+        result(page.inner_text("#version") == got["version"], "version shown:", got["version"])
         odd = sum(any(f["level"] == "check" for f in a["findings"]) for a in want["arrays"])
         verdict = page.inner_text("#verdict")
         right = verdict.startswith(f"{odd} array") if odd else "to look at" in verdict

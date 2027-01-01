@@ -36,7 +36,7 @@ def check(address, tell):
 }
 
 const ready = prepare();
-ready.then(() => postMessage({ kind: "ready" }), (e) => postMessage({ kind: "broken", text: e.message }));
+ready.then((py) => postMessage({ kind: "ready", version: py.runPython("from importlib.metadata import version; version('zarr-checkup')") }), (e) => postMessage({ kind: "broken", text: e.message }));
 
 onmessage = async ({ data }) => {
   let py;

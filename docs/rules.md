@@ -54,7 +54,9 @@ dates.
 
 A coordinate is an array named like its only dimension, or a latitude or longitude without a time axis. Those are
 recognized by the name (`lat`, `lon`, `latitude`, `longitude`), the `standard_name`, or the units (`degrees_north`,
-`degree_east` and so on). On many grids they repeat and compress to almost nothing.
+`degree_east` and so on). On many grids they repeat and compress to almost nothing. If the dimensions
+have no names, a latitude or longitude may still change in time, as for a ship: the report then says that its sizes were
+not checked.
 
 Without a time axis, the sizes may compare places on a map, where a quiet place is no reason to worry. So if the axis that
 takes the role of time has a name such as `lat`, `x`, `cell` or `level`, `small` is only a NOTE, and `long-gap` and the small

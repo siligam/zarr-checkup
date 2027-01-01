@@ -80,6 +80,6 @@ for array in report["arrays"]:
 ```
 
 `sizes_not_checked` says why the sizes of an array's chunks were not checked, or not at all positions. It is empty if they
-were, and for coordinates, scalars and arrays without chunks.
+were, and for coordinates (except a latitude or longitude whose dimensions have no names), scalars and arrays without chunks.
 
 `examples` in a finding holds at most 100 positions.

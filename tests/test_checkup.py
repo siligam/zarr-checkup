@@ -1204,3 +1204,13 @@ def test_other_fields_are_still_judged(tmp_path, name, dims, attrs):
     p = write(tmp_path / "s", 3)
     add_cells(p, name, dims, attrs, np.full(49152, np.nan))
     assert set(found(checkup(str(p)), name)) == {"constant"}
+
+
+def test_latitude_without_dimension_names(tmp_path):
+    """It may be the track of a ship, so the report says that its sizes were not checked."""
+    p = write(tmp_path / "s", 3)
+    add_cells(p, "latitude", None, values=np.full(49152, np.nan))
+    add_cells(p, "lat", ("cell",))
+    r = checkup(str(p))
+    why = {a.name: a.sizes_not_checked for a in r.arrays}
+    assert found(r, "latitude") == {} and "no names" in why["latitude"] and why["lat"] == ""

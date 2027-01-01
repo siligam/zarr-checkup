@@ -48,8 +48,8 @@ size.
 
 These rules leave out coordinates, arrays without compression, arrays whose uncompressed chunks are below 10,000 bytes,
 and the last chunk in time if the end of the array cuts it off. The report names arrays whose sizes were not checked.
-For a chunk that is cut off in space, only its part inside the array counts, plus 0.5 % for the rest, which may be
-stored as fill values. All except `constant` and `sparse` need at least 10 chunks at a position. `seasonal` also needs
+For a chunk that is cut off in space, only its part inside the array counts, plus 0.5 % for the rest, which may be stored
+as fill values. If less than a quarter is inside, the position is left out too. All except `constant` and `sparse` need at least 10 chunks at a position. `seasonal` also needs
 dates.
 
 Without a time axis, the sizes may compare places on a map, where a quiet place is no reason to worry. So if the axis that

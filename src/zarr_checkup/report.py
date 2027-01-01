@@ -37,7 +37,7 @@ class ArrayReport:
     # Every chunk that doesn't exist, as ranges [first, last] of chunk numbers. The numbers count through the chunk
     # grid with the last dimension fastest, like numpy.unravel_index.
     missing: list[list[int]] = field(default_factory=list)
-    sizes_not_checked: str = ""  # why the sizes of the chunks say nothing here; empty if they were checked
+    sizes_not_checked: str = ""  # why sizes were not checked, or not at all positions; empty if they were
 
     def add(self, level, kind, message, idx=()):
         pick = (
@@ -101,7 +101,7 @@ def to_text(report: Report, verbose: bool = False) -> str:
         if a.sizes_not_checked and a.present >= MANY:
             unsized.setdefault(a.sizes_not_checked, []).append(a.name)
     for why, names in unsized.items():
-        lines.append(f"Only missing chunks were checked, not the sizes ({why}): {', '.join(names)}")
+        lines.append(f"Sizes of chunks not checked ({why}): {', '.join(names)}")
     lines += [
         "",
         "Worth a look (CHECK), a person has to decide." if report.needs_look else "Nothing to look at.",

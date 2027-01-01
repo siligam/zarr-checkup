@@ -22,9 +22,13 @@ td:nth-child(4), td:nth-child(5) { font-variant-numeric: tabular-nums; }
 canvas { display: block; width: 240px; height: 14px; border-radius: 2px; }
 .gone { color: var(--gone); } .soft { color: var(--soft); } summary { cursor: pointer; } .limits { margin-top: 2rem; max-width: 44rem; }
 .findings { list-style: none; margin: .75rem 0; padding: 0; }
-.findings li { max-width: 60rem; margin: 0 0 .75rem; padding: .1rem 0 .1rem .8rem; border-left: 4px solid var(--line); overflow-wrap: anywhere; }
-#checks li { border-color: var(--gone); }
-.findings b { margin-right: .5rem; } .findings .kind { color: var(--soft); font-size: .9rem; } .findings p { margin: 0; }
+.findings > li { max-width: 46rem; margin: 0 0 1.25rem; padding: .1rem 0 .1rem 1rem; border-left: 4px solid var(--line); overflow-wrap: anywhere; }
+#checks > li { border-color: var(--gone); }
+.findings h4 { margin: 0; font-size: 1.05rem; } .findings p { margin: 0; } .findings .who { margin-bottom: .35rem; font: .92rem ui-monospace, monospace; color: var(--there); }
+.findings .label { margin-top: .5rem; color: var(--soft); font-size: .9rem; }
+.places { display: flex; flex-wrap: wrap; gap: .35rem; margin: .2rem 0 0; padding: 0; list-style: none; font-size: .9rem; }
+.places li { padding: .1rem .55rem; border: 1px solid var(--line); border-radius: 6px; } .places .more { border-color: transparent; color: var(--soft); }
+.exact { margin-top: .5rem; color: var(--soft); font-size: .85rem; }
 .no-gaps th:nth-child(6), .no-gaps td:nth-child(6) { display: none; }
 a { color: var(--there); }
 #summary, #status { overflow-wrap: anywhere; }

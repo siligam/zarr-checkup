@@ -78,10 +78,28 @@ def same(page, files: list[str]) -> None:
             page.set_viewport_size({"width": 1200, "height": 900})
 
 
+MONTH_EDGE = (
+    "the shards with the last time step of the month are smaller than those before and after: 202 of 202, typically by "
+    "5.7 % (time 736..751 (2010-01-31 16:00 to 2010-02-01 07:00), 2144..2159 (2010-03-31 08:00 to 2010-03-31 23:00), "
+    "and 200 more ranges)"
+)
+
+
+def words(page) -> None:
+    """Findings in plain words; a message of an unknown form is shown as it is."""
+    explain = "async (f) => (await import('/explain.js')).explain(f)"
+    got = page.evaluate(explain, {"kind": "month-edge", "message": MONTH_EDGE})
+    right = got["places"] == ["Jan 2010", "Mar 2010"] and got["more"] == 200 and "5.7 %" in got["text"]
+    result(right, "month-edge in words:", got["title"])
+    got = page.evaluate(explain, {"kind": "new-kind", "message": "something (time odd)"})
+    result(got["text"] == "something (time odd)" and not got["places"], "unknown message is kept")
+
+
 def faults(context, page, url: str) -> None:
-    for address, words in REFUSED.items():
+    words(page)
+    for address, reason in REFUSED.items():
         got, status = check(page, address)
-        result(got is None and words in status, address, "->", status)
+        result(got is None and reason in status, address, "->", status)
 
     def break_pr(route):
         if "prefix=" in route.request.url and "%2Fpr%2F" in route.request.url.split("v20190710")[-1]:

@@ -33,6 +33,8 @@ const DATE = String.raw`-?\d+-\d\d-\d\d \d\d:\d\d`;
 const RANGE = String.raw`\d+(?:\.\.\d+)?(?: \(${DATE}(?: to ${DATE})?\))?`;
 // "... : time 736..751 (2010-01-31 16:00 to 2010-02-01 07:00), 1408..1423 (...), and 197 more ranges", or the same in brackets
 const PLACES = new RegExp(String.raw`^(.*?)(?:: | \()([^\s:()]+) (${RANGE}(?:, ${RANGE})*)(?:, and (\d+) more ranges)?\)?$`);
+// "... value: time 0..9 (...); partly: time 20..29 (...)", where either list can be absent: "... value: partly: time 20..29 (...)"
+const PARTLY = /^(.*)(: |; )partly: (.*)$/;
 const EDGE = /^the (\w+) with the (first|last) time step of the month are smaller than those before and after: (\d+) of (\d+), typically by ([\d.]+) %$/;
 
 /** The address of the section that explains a kind of finding. */
@@ -55,16 +57,35 @@ function period(r) {
   return r.from === r.to ? day(r.from, clock) : `${day(r.from, clock)} to ${day(r.to, clock)}`;
 }
 
-/** {title, text, label, places, more}: `places` are the first few places, `more` says how many others there are. */
-export function explain({ kind, message }) {
-  const title = TITLES[kind] ?? kind;
+/** The places at the end of a message, and the text before them. Nothing if the message has another form. */
+function split(message) {
   const found = message.match(PLACES);
-  if (!found) return { title, text: message, label: "", places: [], more: 0 };
+  if (!found) return null;
   const [, text, dim, list, more = "0"] = found;
   const ranges = [...list.matchAll(new RegExp(String.raw`(\d+)(?:\.\.(\d+))?(?: \((${DATE})(?: to (${DATE}))?\))?`, "g"))]
     .map(([, lo, hi = lo, from, to = from]) => ({ lo: Number(lo), hi: Number(hi), from, to }));
   const dated = ranges.every((r) => r.from);
-  const plain = { title, text, label: dated ? "When" : `Where (${dim})`, places: ranges.map(period), more: Number(more) };
+  return { text, ranges, dated, list: { label: dated ? "When" : `Where (${dim})`, places: ranges.map(period), more: Number(more) } };
+}
+
+/** Two lists: the steps where everything is missing, and those where only a part is. */
+function missing(message) {
+  const [, before, sign, after] = message.match(PARTLY) ?? [];
+  const part = after && split(`: ${after}`);
+  const whole = sign === "; " ? split(before) : { text: before };
+  if (!part || !whole) return null;
+  const lists = [[whole.list, "completely missing"], [part.list, "partly missing"]].filter(([list]) => list);
+  return { text: whole.text, lists: lists.map(([list, what]) => ({ ...list, label: `${list.label}, ${what}` })) };
+}
+
+/** {title, text, lists}, a list is {label, places, more}: `places` are the first few, `more` says how many others there are. */
+export function explain({ kind, message }) {
+  const title = TITLES[kind] ?? kind, raw = { title, text: message, lists: [] };
+  if (kind === "missing" && PARTLY.test(message)) return { ...raw, ...missing(message) };
+  const found = split(message);
+  if (!found) return raw;
+  const { text, ranges, dated, list } = found;
+  const plain = { title, text, lists: [list] };
   const edge = kind === "month-edge" && text.match(EDGE);
   if (!edge) return plain;
 
@@ -79,7 +100,7 @@ export function explain({ kind, message }) {
   const names = ranges.map((r) => r.from && month(r));
   const clear = dated && new Set(names).size === names.length && ranges.every((r) => near(r));
   return { ...plain, title: `The ${end} time step of ${bad === all ? "every month" : "many months"} is probably incomplete`, text: sentence,
-    ...(clear ? { label: "Months", places: names } : {}) };
+    lists: [clear ? { ...list, label: "Months", places: names } : list] };
 }
 
 /** True if a range lies in one month or reaches from one into the next. */

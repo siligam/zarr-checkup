@@ -6,10 +6,11 @@ Import this before zarr_checkup. Waiting inside ordinary functions needs JSPI, s
 import asyncio
 import concurrent.futures
 import json
+import re
 import sys
 import time
 import types
-from urllib.parse import quote, urlencode, urlsplit
+from urllib.parse import quote, unquote, urlencode, urlsplit
 from xml.etree import ElementTree
 
 import js
@@ -17,6 +18,7 @@ from pyodide.ffi import JsException, to_js
 from pyodide.ffi import run_sync as _run_sync
 
 GOOGLE = "storage.googleapis.com"
+AMAZON = "s3.amazonaws.com"
 PAUSES = (0.5, 2)  # seconds before a failed request is sent again
 counts = {"requests": 0, "objects": 0}
 phase = "metadata"  # then "listing", then "rules"
@@ -69,7 +71,9 @@ class NotSupportedError(BaseError):
 
 
 async def fetch(url: str, headers: dict | None = None) -> bytes:
-    options = to_js({"credentials": "omit", "headers": headers or {}}, dict_converter=js.Object.fromEntries)
+    # Without the browser's cache: metadata from an hour ago would not fit to the chunks that are listed now.
+    options = {"credentials": "omit", "cache": "no-store", "headers": headers or {}}
+    options = to_js(options, dict_converter=js.Object.fromEntries)
     host = urlsplit(url).netloc
     for pause in (*PAUSES, None):
         try:
@@ -86,7 +90,13 @@ async def fetch(url: str, headers: dict | None = None) -> bytes:
                 raise error
         except JsException as e:
             error = BaseError(
-                f"the browser could not read from {host}, perhaps the bucket doesn't allow web pages (CORS): {e}"
+                f"the browser could not read from {host}, perhaps the bucket doesn't allow web pages (CORS)"
+                + (
+                    " or is in another region than us-east-1, then try https://s3.REGION.amazonaws.com/BUCKET/PATH"
+                    if host == AMAZON
+                    else ""
+                )
+                + f": {e}"
             )
         if pause is None:
             raise error
@@ -97,11 +107,10 @@ async def fetch(url: str, headers: dict | None = None) -> bytes:
 class Store:
     def __init__(self, bucket, prefix=None, endpoint=None, region=None, **_):
         self.bucket, self.prefix = bucket, f"{prefix.strip('/')}/" if prefix else ""
-        self.base = (
-            f"{endpoint}/{bucket}"
-            if endpoint
-            else f"https://{bucket}.s3.{region + '.' if region else ''}amazonaws.com"
-        )
+        host = f"s3.{region}.amazonaws.com" if region else AMAZON
+        if not endpoint and "." in bucket:  # Amazon's certificate doesn't cover BUCKET.s3... for such a name
+            endpoint = f"https://{host}"
+        self.base = f"{endpoint}/{bucket}" if endpoint else f"https://{bucket}.{host}"
 
     def url(self, key):
         return f"{self.base}/{quote(self.prefix + key)}"
@@ -114,7 +123,14 @@ class Store:
             q["continuation-token"] = token
         elif after:
             q["start-after"] = after
-        root = ElementTree.fromstring(await fetch(f"{self.base}/?{urlencode(q)}"))
+        reply = await fetch(f"{self.base}/?{urlencode(q)}")
+        try:
+            root = ElementTree.fromstring(reply)
+        except ElementTree.ParseError:  # a web page, for example
+            host = urlsplit(self.base).netloc
+            raise BaseError(
+                f"{host} did not answer with a list of files, so this is probably no bucket"
+            ) from None
         ns = root.tag[: root.tag.index("}") + 1] if root.tag.startswith("{") else ""
         if root.tag != f"{ns}ListBucketResult":
             raise BaseError(f"not a bucket listing: {root.tag}")
@@ -156,9 +172,19 @@ class LocalStore(Store):
 
 
 def from_url(url, **options):
+    """An address at Amazon: https://BUCKET.s3.REGION.amazonaws.com/PATH or https://s3.REGION.amazonaws.com/BUCKET/PATH"""
     u = urlsplit(url)
-    store = S3Store("", prefix=u.path.strip("/") or None)
-    store.base = f"https://{u.netloc}"
+    path = unquote(u.path).strip("/")
+    found = re.fullmatch(r"(?:(.+)\.)?(s3[.-].*)", u.netloc)
+    if not found:
+        raise ValueError(f"{u.netloc} is not an address of a bucket")
+    bucket, host = found.groups()
+    in_host = bucket and "." not in bucket
+    if not bucket:
+        bucket, _, path = path.partition("/")
+    store = S3Store(bucket, prefix=path or None, endpoint=f"https://{host}")
+    if in_host:
+        store.base = f"https://{u.netloc}"
     return store
 
 

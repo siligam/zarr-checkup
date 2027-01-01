@@ -1,41 +1,52 @@
-// zarr-checkup in Pyodide, in a worker so that the page stays usable.
+// zarr-checkup in Pyodide, in a worker: the page stays usable, and Stop can end it at any time.
 import { loadPyodide } from "https://cdn.jsdelivr.net/pyodide/v314.0.8/full/pyodide.mjs";
 
-const t0 = performance.now();
-const ready = (async () => {
-  if (!("Suspending" in WebAssembly)) throw new Error("This browser lacks JSPI, which the checker needs.");
-  const [py, shim, wheel] = await Promise.all([
+async function load(path) {
+  const reply = await fetch(path);
+  if (!reply.ok) throw new Error(`${path} is missing (${reply.status})`);
+  return reply;
+}
+
+async function prepare() {
+  if (!("Suspending" in WebAssembly)) throw new Error("This browser is too old for this page (it lacks JSPI). A current Chrome, Edge or Firefox works.");
+  const [py, stand_in, wheel] = await Promise.all([
     loadPyodide({ packages: ["numpy", "zarr", "cftime"] }),
-    fetch("browser.py").then((r) => r.text()),
-    fetch("zarr_checkup.whl").then((r) => r.arrayBuffer()),
+    load("browser.py").then((r) => r.text()),
+    load("zarr_checkup.whl").then((r) => r.arrayBuffer()),
   ]);
-  const loaded = performance.now();
   py.unpackArchive(wheel, "wheel");
-  py.FS.writeFile("browser.py", shim);
+  py.FS.writeFile("browser.py", stand_in);
   await py.runPythonAsync(`
 import sys
 sys.path.insert(0, ".")
-import browser
+import browser  # before zarr_checkup
 import json
 from dataclasses import asdict
-from zarr_checkup import checkup, CheckupError
+from zarr_checkup import CheckupError, checkup
+
+def check(address, tell):
+    browser.start(tell)
+    try:
+        report = checkup(address)
+    except CheckupError as e:
+        return json.dumps({"error": str(e)})
+    return json.dumps({"report": asdict(report)})
 `);
-  postMessage({ kind: "ready", download: loaded - t0, total: performance.now() - t0 });
   return py;
-})();
-ready.catch((e) => postMessage({ kind: "error", text: e.message }));
+}
+
+const ready = prepare();
+ready.then(() => postMessage({ kind: "ready" }), (e) => postMessage({ kind: "broken", text: e.message }));
 
 onmessage = async ({ data }) => {
-  const py = await ready;
+  let py;
+  try { py = await ready; } catch { return; } // the page knows already
   py.globals.set("address", data.address);
-  py.globals.set("tell", (requests, objects) => postMessage({ kind: "progress", requests, objects }));
-  const t = performance.now();
+  py.globals.set("tell", (phase, requests, objects, waiting) => postMessage({ kind: "progress", phase, requests, objects, waiting }));
   try {
-    const json = await py.runPythonAsync(`
-browser.counts.update(requests=0, objects=0)
-browser.on_progress = tell
-json.dumps(asdict(checkup(address)))
-`);
-    postMessage({ kind: "report", json, ms: performance.now() - t, memory: py._module.HEAP8.length });
-  } catch (e) { postMessage({ kind: "error", text: e.message.trim().split("\n").at(-1), all: e.message }); }
+    postMessage({ kind: "answer", ...JSON.parse(await py.runPythonAsync("check(address, tell)")) });
+  } catch (e) {
+    console.error(e);
+    postMessage({ kind: "answer", error: `Unexpected error, probably a fault in this page: ${e.message.trim().split("\n").at(-1)}` });
+  }
 };

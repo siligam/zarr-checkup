@@ -1,23 +1,56 @@
 <!DOCTYPE html>
 <html lang="en">
+<head>
 <meta charset="utf-8">
-<title>zarr-checkup, trial</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>zarr-checkup</title>
 <link rel="icon" href="data:,">
-<form id="form"><input id="address" size="100" required> <button>Check</button></form>
-<p id="status">Loading…</p>
-<pre id="report"></pre>
-<script type="module">
-const $ = (id) => document.getElementById(id);
-const worker = new Worker("worker.js", { type: "module" });
-window.log = [];
-worker.onmessage = ({ data }) => {
-  if (data.kind === "progress") { $("status").textContent = `${data.requests} requests, ${data.objects} files listed`; return; }
-  window.log.push(data);
-  if (data.kind === "ready") $("status").textContent = `Ready after ${(data.total / 1000).toFixed(1)} s`;
-  if (data.kind === "error") $("status").textContent = data.text;
-  if (data.kind === "report") { $("status").textContent = `Done in ${(data.ms / 1000).toFixed(1)} s`; $("report").textContent = JSON.stringify(JSON.parse(data.json), null, 2); }
-};
-worker.onerror = (e) => { window.log.push({ kind: "error", text: `worker: ${e.message}` }); };
-$("form").addEventListener("submit", (e) => { e.preventDefault(); worker.postMessage({ address: $("address").value.trim() }); });
-</script>
+<link rel="stylesheet" href="style.css">
+<script type="module" src="app.js"></script>
+</head>
+<body>
+<main>
+  <h1>zarr-checkup</h1>
+  <p class="lead">Finds gaps and suspicious chunks in a public Zarr store, from its metadata and the names and sizes of its chunks.
+    It runs in this page; your address goes only to the server that holds the store.</p>
+  <form id="form">
+    <label for="address">Address of the store</label>
+    <div class="row">
+      <input id="address" type="text" required spellcheck="false" autocomplete="off" placeholder="gs://bucket/path/store.zarr">
+      <button id="go" type="submit">Check</button>
+      <button id="stop" type="button" hidden>Stop</button>
+    </div>
+    <p class="hint">Also <code>s3://</code> and <code>https://HOST/BUCKET/PATH</code>. Try:
+      <span id="examples"></span></p>
+  </form>
+  <p id="status" role="status" aria-live="polite"></p>
+  <section id="result" hidden>
+    <h2 id="verdict"></h2>
+    <p id="summary"></p>
+    <ul id="checks" class="findings"></ul>
+    <details id="notes"><summary></summary><ul class="findings"></ul></details>
+    <h3>Arrays</h3>
+    <label class="filter"><input id="only" type="checkbox"> Only arrays with something to look at</label>
+    <div class="scroll"><table>
+      <thead><tr><th>Array</th><th>Shape</th><th>Chunks</th><th>There</th><th>Of</th><th>Where chunks are missing</th><th>Findings</th></tr></thead>
+      <tbody id="arrays"></tbody>
+    </table></div>
+    <p id="more"></p>
+    <p><a id="download" download="zarr-checkup.json">Save the whole report (JSON)</a></p>
+  </section>
+  <details class="limits">
+    <summary>What it can't tell you</summary>
+    <ul>
+      <li>A finding is a hint, not proof. Missing and tiny chunks can be intended: Zarr may skip chunks that hold only the fill value.</li>
+      <li>No finding is no proof either. The values are not read, so wrong but varied values are never visible, and one bad time step
+        shows only if its chunk gets clearly smaller.</li>
+      <li>Without compression, the size of a chunk says nothing about its values.</li>
+      <li>In sharded arrays only whole shards are checked, not the chunks inside them.</li>
+    </ul>
+    <p>A bucket must allow other web pages to read it (CORS). Google Cloud buckets do, many on S3 don't. The
+      <a href="https://github.com/siligam/zarr-checkup">command line version</a> can check those too, and folders on your computer.
+      What each finding means: <a href="https://github.com/siligam/zarr-checkup/blob/main/docs/rules.md">the rules</a>.</p>
+  </details>
+</main>
+</body>
 </html>

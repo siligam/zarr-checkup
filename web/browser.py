@@ -19,7 +19,21 @@ from pyodide.ffi import run_sync as _run_sync
 GOOGLE = "storage.googleapis.com"
 PAUSES = (0.5, 2)  # seconds before a failed request is sent again
 counts = {"requests": 0, "objects": 0}
+phase = "metadata"  # then "listing", then "rules"
 on_progress = None
+
+
+def progress(waiting: bool = False) -> None:
+    if on_progress:
+        on_progress(phase, counts["requests"], counts["objects"], waiting)
+
+
+def start(tell) -> None:
+    global on_progress, phase
+    counts.update(requests=0, objects=0)
+    on_progress, phase = tell, "metadata"
+
+
 job = None  # the job of a Pool that is running now
 
 
@@ -63,8 +77,7 @@ async def fetch(url: str, headers: dict | None = None) -> bytes:
             if reply.ok:
                 body = (await reply.arrayBuffer()).to_bytes()
                 counts["requests"] += 1
-                if on_progress:
-                    on_progress(counts["requests"], counts["objects"])
+                progress()
                 return body
             if reply.status == 404:
                 raise NotFoundError(f"not found: {url}")
@@ -77,6 +90,7 @@ async def fetch(url: str, headers: dict | None = None) -> bytes:
             )
         if pause is None:
             raise error
+        progress(waiting=True)
         await asyncio.sleep(pause)
 
 
@@ -151,10 +165,15 @@ def from_url(url, **options):
 async def _page(store, prefix, delimiter, offset, token):
     full = store.prefix + (f"{prefix.strip('/')}/" if prefix else "")
     cut = len(store.prefix)
-    objects, folders, token = await store.page(
-        full, delimiter, store.prefix + offset if offset else None, token
-    )
-    counts["objects"] += len(objects)
+    try:
+        objects, folders, token = await store.page(
+            full, delimiter, store.prefix + offset if offset else None, token
+        )
+    except NotFoundError:
+        raise NotFoundError(f"there is no bucket {store.bucket}") from None
+    if not delimiter:
+        counts["objects"] += len(objects)
+        progress()
     return (
         [{"path": k[cut:], "size": n} for k, n in objects if k != full],
         [f[cut:].rstrip("/") for f in folders],
@@ -163,7 +182,8 @@ async def _page(store, prefix, delimiter, offset, token):
 
 
 def list_(store, prefix=None, *, offset=None, chunk_size=None):
-    token = None
+    global phase
+    phase, token = "listing", None
     while True:
         objects, _, token = run_sync(_page(store, prefix, False, offset, token))
         yield objects
@@ -194,6 +214,9 @@ class Body:
 
 
 async def get_async(store, key, *, options=None):
+    global phase
+    if phase == "listing":  # the chunks are listed, so this is a coordinate
+        phase = "rules"
     span = (options or {}).get("range")
     if span is None:
         headers = None

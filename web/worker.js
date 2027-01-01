@@ -30,7 +30,9 @@ def check(address, tell):
         report = checkup(address)
     except CheckupError as e:
         return json.dumps({"error": str(e)})
-    return json.dumps({"report": asdict(report)})
+    # Damaged metadata can hold NaN, which JSON.parse refuses.
+    text = json.dumps({"report": asdict(report)})
+    return json.dumps(json.loads(text, parse_constant=str)) if "NaN" in text or "Infinity" in text else text
 `);
   return py;
 }
@@ -41,12 +43,13 @@ ready.then((py) => postMessage({ kind: "ready", version: py.runPython("from impo
 onmessage = async ({ data }) => {
   let py;
   try { py = await ready; } catch { return; } // the page knows already
-  py.globals.set("address", data.address);
-  py.globals.set("tell", (phase, requests, objects, waiting) => postMessage({ kind: "progress", phase, requests, objects, waiting }));
-  try {
+  try { // also around `set`: it fails too if Python has crashed
+    py.globals.set("address", data.address);
+    py.globals.set("tell", (phase, requests, objects, waiting) => postMessage({ kind: "progress", phase, requests, objects, waiting }));
     postMessage({ kind: "answer", ...JSON.parse(await py.runPythonAsync("check(address, tell)")) });
   } catch (e) {
     console.error(e);
-    postMessage({ kind: "answer", error: `Unexpected error, probably a fault in this page: ${e.message.trim().split("\n").at(-1)}` });
+    const text = String(e?.message ?? e).trim().split("\n").at(-1);
+    postMessage({ kind: "answer", unexpected: true, error: `Unexpected error, probably a fault in this page: ${text}` });
   }
 };

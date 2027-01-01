@@ -1,7 +1,7 @@
 import { explain, rule } from "./explain.js";
 
 const $ = (id) => document.getElementById(id);
-const count = (n) => n.toLocaleString("en");
+const count = (n) => typeof n === "number" ? n.toLocaleString("en") : String(n); // a damaged shape can hold anything
 const some = (n, one, many = `${one}s`) => `${count(n)} ${n === 1 ? one : many}`;
 const EXAMPLES = [
   ["CMIP6 rain", "gs://cmip6/CMIP6/CMIP/MPI-M/MPI-ESM1-2-LR/historical/r1i1p1f1/Amon/pr/gn/v20190710"],
@@ -33,9 +33,10 @@ const receive = {
       rules: `Applying the rules to ${some(objects, "file")}…` }[phase];
     say(what + (waiting ? " The server is slow to answer, trying again." : ""));
   },
-  answer({ report, error }) {
+  answer({ report, error, unexpected }) {
     const seconds = (performance.now() - since) / 1000;
     since = 0; buttons();
+    if (unexpected) startWorker(); // Python may be unusable now
     if (!error || error.includes("(CORS)")) { $("command").textContent = command(checked); $("region").hidden = !/^s3:|^https:\/\/[^/]+\.s3\.amazonaws\.com\//.test(checked); $("again").hidden = false; }
     if (error) { say(error, true); return; }
     show(report);
@@ -86,9 +87,9 @@ function findings(report, level) {
   return [...same.values()].map(({ kind, message, names }) => {
     const rest = names.length - NAMES;
     const who = names.slice(0, NAMES).join(", ") + (rest > 0 ? ` and ${count(rest)} more` : "");
-    const { title, text, label, places, more } = explain({ kind, message });
+    const { title, text, lists } = explain({ kind, message });
     const entry = make("li", "", make("h4", "", title), make("p", "who", who), make("p", "", text));
-    if (places.length) {
+    for (const { label, places, more } of lists) {
       const list = make("ul", "places", ...places.map((p) => make("li", "", p)));
       if (more) list.append(make("li", "more", `and ${count(more)} more`));
       entry.append(make("p", "label", label), list);
